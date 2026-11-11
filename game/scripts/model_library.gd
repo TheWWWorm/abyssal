@@ -3,6 +3,7 @@ extends RefCounted
 
 const UNIT := 0.01
 const CabinWindows = preload("res://native/presentation/cabin_windows.gd")
+const Accel = preload("res://native/accel.gd")
 var root := ""
 var models: Dictionary = {}
 var meshes: Dictionary = {}
@@ -20,6 +21,10 @@ var opaque_station_shaders: Dictionary = {}
 var station_depth_shaders: Dictionary = {}
 var native_pose_cache: Dictionary = {}
 var native_bones_cache: Dictionary = {}
+## What Model works out from a hull's posed geometry (its headlights, lens and
+## stern faces, solid bounds and engine outlets), kept for every instance of
+## that hull in that pose: the shader bake alone builds each hull five times.
+var hull_analysis: Dictionary = {}
 var native_animations: Dictionary = {}
 var enhanced := true
 var cabin_lights := true
@@ -103,6 +108,8 @@ static func keyed_image(source: Image) -> Image:
 func reload_textures() -> void:
 	"""Reads every atlas again, replacement or original, into the textures
 	the materials already hold, so a mod added or removed shows at once."""
+	# Headlight tints are read from the atlas.
+	hull_analysis.clear()
 	for path in textures.keys():
 		if not texture_resources.has(path): continue
 		var img := source_image(path,texture_resources[path])
@@ -128,18 +135,27 @@ func data(resource: String) -> Dictionary:
 	if not models.has(resource):
 		var path := root.path_join(resource + ".json")
 		models[resource] = JSON.parse_string(FileAccess.get_file_as_string(path))
+		var source: Dictionary = numbered(models[resource])
+		var counts: PackedFloat64Array = source.bone_counts
+		var boxes: PackedFloat64Array = Accel.bone_bounds(source.vertex_array,counts)[0]
 		var bounds: Array = []
-		var cursor := 0
-		for bone: Dictionary in models[resource].bones:
-			var box := AABB()
-			for index in int(bone.vertices):
-				var vertex := point(models[resource].vertices,cursor*3)
-				box = AABB(vertex,Vector3.ZERO) if index == 0 else box.expand(vertex)
-				cursor += 1
-			bounds.append(box if int(bone.vertices) > 0 else null)
-		models[resource]["segment_bounds"] = bounds
+		for b in counts.size():
+			var at := b*7
+			bounds.append(AABB(Vector3(boxes[at+1],boxes[at+2],boxes[at+3]),Vector3(boxes[at+4],boxes[at+5],boxes[at+6])) if boxes[at] > 0.0 else null)
+		source["segment_bounds"] = bounds
 		if resource.get_file() in ["station_engine.mbac","station_bridge_02.mbac"]:seal_station_sockets(models[resource])
 	return models[resource]
+
+static func numbered(source: Dictionary) -> Dictionary:
+	"""The model's vertices, normals and bones' vertex counts once more as
+	numbers in a row, which Accel reads; kept with the model."""
+	if not source.has("bone_counts"):
+		source["vertex_array"] = PackedFloat64Array(source.vertices)
+		source["normal_array"] = PackedFloat64Array(source.get("normals",[]))
+		var counts := PackedFloat64Array()
+		for bone: Dictionary in source.bones: counts.append(int(bone.vertices))
+		source["bone_counts"] = counts
+	return source
 
 func seal_station_sockets(source: Dictionary) -> void:
 	# Imported connector ends are open triangular sockets. Close their exact
@@ -260,10 +276,8 @@ func mesh_for(resource: String, pattern: int, atlas: String = "", lenses: Dictio
 	if meshes.has(key):
 		return meshes[key]
 	var source := data(resource)
+	# Each vertex's bone, needed only for lamps.
 	var vertex_bones: Array[int] = []
-	for i in source.bones.size():
-		for j in int(source.bones[i].vertices):
-			vertex_bones.append(i)
 	var groups: Dictionary = {}
 	# The crossed quads of one lamp share a centre; each centre is one light.
 	var lamps: Array = [];var lamp_index: Dictionary = {}
@@ -280,6 +294,9 @@ func mesh_for(resource: String, pattern: int, atlas: String = "", lenses: Dictio
 			var centre := box.get_center()
 			# A hangar's berth lamps all sit at their own bone's origin: the
 			# bone is what tells them apart.
+			if vertex_bones.is_empty():
+				for i in source.bones.size():
+					for j in int(source.bones[i].vertices): vertex_bones.append(i)
 			var bone: int=vertex_bones[int(polygon.indices[0])]
 			var slot := str([tint,bone,centre.snapped(Vector3.ONE*0.05)])
 			if not lamp_index.has(slot):
@@ -304,36 +321,34 @@ func mesh_for(resource: String, pattern: int, atlas: String = "", lenses: Dictio
 		# edge) is paint.
 		var painted: bool=(hull and lens==0 and tail==0 and not CabinWindows.is_pane(source,polygon)) or tail==CabinWindows.STERN_PAINT
 		if painted:tail=0
-		var group_key := str([polygon.texture, polygon.blend, two_sided, lit, alpha,door,lens,headlight,painted,tail])
+		# Compared by value: an array key needs no text built for every face.
+		var group_key := [int(polygon.texture), int(polygon.blend), two_sided, lit, alpha,door,lens,headlight,painted,tail]
 		if not groups.has(group_key):
 			groups[group_key] = {"texture": int(polygon.texture), "blend": int(polygon.blend), "double": two_sided, "door":door, "lens":lens, "headlight":headlight, "painted":painted, "tail":tail, "lit": lit, "alpha": alpha, "faces": []}
 		groups[group_key].faces.append(polygon)
 	var mesh := ArrayMesh.new()
 	var surfaces: Array = []
+	numbered(source)
+	var counts: PackedFloat64Array = source.bone_counts
+	var normal_array: PackedFloat64Array = source.normal_array
 	for g: Dictionary in groups.values():
-		var verts := PackedVector3Array()
-		var norms := PackedVector3Array()
-		var uvs := PackedVector2Array()
-		var segments := PackedVector2Array()
-		var colors := PackedColorArray()
+		# The group's corners, a polygon at a time; Accel turns them into the
+		# vertex arrays, a corner at a time.
+		var indices := PackedFloat64Array()
+		var attributes := PackedFloat64Array()
 		for poly: Dictionary in g.faces:
-			for j in poly.indices.size():
-				var index := int(poly.indices[j])
-				verts.append(point(source.vertices, index*3))
-				segments.append(Vector2(vertex_bones[index],0))
-				if source.normals.size() > index*3+2:
-					norms.append(point(source.normals, index*3).normalized())
-				else:
-					norms.append(Vector3.UP)
-				uvs.append(Vector2(poly.attributes[j*5], poly.attributes[j*5+1]))
-				colors.append(Color(float(poly.attributes[j*5])/255.0, float(poly.attributes[j*5+1])/255.0, float(poly.attributes[j*5+2])/255.0))
+			indices.append_array(PackedFloat64Array(poly.indices))
+			attributes.append_array(PackedFloat64Array(poly.attributes.slice(0,poly.indices.size()*5)))
+		var params := PackedFloat64Array([source.vertex_array.size()/3,normal_array.size(),indices.size(),counts.size()])
+		params.append_array(counts);params.append_array(normal_array);params.append_array(indices);params.append_array(attributes)
+		var built: Array = Accel.mesh_arrays(source.vertex_array,params)
 		var arrays := []
 		arrays.resize(Mesh.ARRAY_MAX)
-		arrays[Mesh.ARRAY_VERTEX] = verts
-		arrays[Mesh.ARRAY_NORMAL] = norms
-		arrays[Mesh.ARRAY_TEX_UV] = uvs
-		arrays[Mesh.ARRAY_TEX_UV2] = segments
-		arrays[Mesh.ARRAY_COLOR] = colors
+		arrays[Mesh.ARRAY_VERTEX] = built[0]
+		arrays[Mesh.ARRAY_NORMAL] = built[1]
+		arrays[Mesh.ARRAY_TEX_UV] = built[2]
+		arrays[Mesh.ARRAY_TEX_UV2] = built[3]
+		arrays[Mesh.ARRAY_COLOR] = built[4]
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 		surfaces.append(g)
 	meshes[key] = [mesh, surfaces, lamps]

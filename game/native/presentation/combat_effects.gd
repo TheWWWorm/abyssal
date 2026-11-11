@@ -23,10 +23,15 @@ var hook_count := 0
 var visual_time := 0.0
 var burst_count := 0
 var bubble_count := 0
+## This frame's bubbles, as Accel.sprite_buffer reads them; show_bubbles()
+## turns them into the pool's buffer in one upload.
+var bubble_requests := PackedFloat64Array()
 var projectile_count := 0
 var light_count := 0
 var pose := Pose.new()
-var player_wake: Array=[]
+## The player's engine wash, Accel.WAKE_PARTICLE numbers a bubble
+## (wake_particle() reads one).
+var player_wake := PackedFloat64Array()
 var wake_timer := 0.0
 var wake_serial := 0
 var torpedo_wakes: Array=[]
@@ -35,6 +40,23 @@ var wake_previous: Array[Vector3]=[]
 var effect_bounds: Dictionary={}
 var wrecks := preload("res://native/presentation/wreck_effects.gd").new()
 var aftermath_enabled := true
+## Engine trails: ribbons of churned water behind the engines
+## (engine_trails.gd), enhanced graphics only: the player's, and those of the
+## nearest ships under way, as many as the device affords, within reach of
+## the camera. A ship's power is its measured speed.
+const FrameProfile = preload("res://native/presentation/frame_profile.gd")
+const EngineTrails = preload("res://native/presentation/engine_trails.gd")
+const Accel = preload("res://native/accel.gd")
+var trails := EngineTrails.new()
+var trails_enabled := true
+const SHIP_TRAIL_RANGE := 150.0
+## Ships at this speed (m/s) run their trails at full strength; slower than
+## SHIP_TRAIL_IDLE they lay none.
+const SHIP_TRAIL_FULL := 20.0
+const SHIP_TRAIL_IDLE := 2.0
+var ship_trail_limit := 3 if OS.has_feature("mobile") or OS.has_feature("web") else 6
+## Actor instance id -> {"trails", "last" (open-world position), "speed"}.
+var ship_trails := {}
 ## Independent of the lighting preset and the audio preference.
 var enhanced_weapons := true
 ## A creature's death, and the aquar's (a ship that dies as a fish): the
@@ -86,6 +108,14 @@ func set_aftermath(on: bool) -> void:
 	if owner_view!=null and owner_view.world!=null and owner_view.world.region!=null:
 		update(owner_view.world.region,0,0.0)
 
+func set_engine_trails(on: bool) -> void:
+	trails_enabled=on
+	if not on:trails.clear();clear_ship_trails()
+
+func clear_ship_trails() -> void:
+	for id in ship_trails:ship_trails[id].trails.queue_free()
+	ship_trails.clear()
+
 func set_enhanced_weapons(on: bool) -> void:
 	if enhanced_weapons==on:return
 	enhanced_weapons=on
@@ -98,15 +128,20 @@ func pool(node: MultiMeshInstance3D, mesh: Mesh, capacity: int) -> void:
 	node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	node.custom_aabb=AABB(Vector3.ONE*-1,Vector3.ONE*2); add_child(node)
 
-func include_bounds(node: MultiMeshInstance3D, at: Vector3, radius: float) -> void:
-	var box := AABB(at-Vector3.ONE*radius,Vector3.ONE*radius*2)
-	effect_bounds[node]=box if not effect_bounds.has(node) else effect_bounds[node].merge(box)
+## The camera for this frame, read once rather than by every sprite.
+var eye := Vector3.ZERO
+## How far round the camera the pools' bounds reach. Effects are drawn only
+## near the camera, so one box round it replaces growing a box by every
+## instance, which cost more than drawing the few that fall outside the view.
+const EFFECT_REACH := 1200.0
 
 func refresh_bounds() -> void:
+	var box := AABB(eye-Vector3.ONE*EFFECT_REACH,Vector3.ONE*EFFECT_REACH*2.0)
 	for node in [segments,ribbons,cables,hook_heads,bursts,bubbles,puffs]:
-		node.custom_aabb=effect_bounds.get(node,AABB(Vector3.ONE*-1,Vector3.ONE*2))
+		node.custom_aabb=box if node.multimesh.visible_instance_count>0 else AABB(Vector3.ONE*-1,Vector3.ONE*2)
 func _ready() -> void:
 	add_child(wrecks)
+	add_child(trails)
 	var tube := CylinderMesh.new(); tube.top_radius=1; tube.bottom_radius=1; tube.height=1; tube.radial_segments=6; tube.rings=1
 	var glow := ShaderMaterial.new(); glow.shader=preload("res://native/presentation/combat_line.gdshader")
 	tube.material=glow; pool(segments,tube,128)
@@ -138,9 +173,9 @@ func _ready() -> void:
 	for i in 4:
 		var light := OmniLight3D.new(); light.shadow_enabled=false; light.omni_range=55; light.light_volumetric_fog_energy=0.2; light.hide(); add_child(light); lights.append(light)
 func reset(keep_player_wake: bool=false) -> void:
-	effect_bounds.clear()
+	effect_bounds.clear();bubble_requests.clear()
 	torpedo_wakes.clear();torpedo_tails.clear()
-	if not keep_player_wake:player_wake.clear();wake_previous.clear();wake_timer=0.0;wake_serial=0
+	if not keep_player_wake:player_wake.clear();wake_previous.clear();wake_timer=0.0;wake_serial=0;trails.clear();clear_ship_trails()
 	if not keep_player_wake:wrecks.reset()
 	for node in projectile_nodes.values(): node.queue_free()
 	projectile_nodes.clear()
@@ -200,14 +235,11 @@ static func segment_pose(start: Vector3, end: Vector3, width: float) -> Transfor
 	return Transform3D(Basis(right*width,delta,right.cross(direction)*width),(start+end)/2)
 func segment(start: Vector3, end: Vector3, width: float, color: Color) -> void:
 	if segment_count>=segments.multimesh.instance_count: return
-	include_bounds(segments,start,maxf(width,0.1));include_bounds(segments,end,maxf(width,0.1))
 	segments.multimesh.set_instance_transform(segment_count,segment_pose(start,end,width))
 	segments.multimesh.set_instance_color(segment_count,color); segment_count+=1
 func ribbon(start: Vector3, end: Vector3, width: float, color: Color, trail: bool=false, style: float=0.0) -> void:
 	if ribbon_count>=ribbons.multimesh.instance_count or start.distance_squared_to(end)<.000001:return
 	# Use the same expanded bounds as the other filtered sprites at distance.
-	var radius: float=maxf(width,end.distance_to(owner_view.camera.global_position)*4.0/maxf(1,owner_view.camera.get_viewport().get_visible_rect().size.y))
-	include_bounds(ribbons,start,radius);include_bounds(ribbons,end,radius)
 	ribbons.multimesh.set_instance_transform(ribbon_count,segment_pose(start,end,width))
 	ribbons.multimesh.set_instance_color(ribbon_count,color)
 	ribbons.multimesh.set_instance_custom_data(ribbon_count,Color(1 if trail else 0,visual_time,style,0));ribbon_count+=1
@@ -234,8 +266,6 @@ func hook_line(start: Vector3, end: Vector3, weapon) -> void:
 			hook_heads.multimesh.set_instance_transform(hook_count,segment_pose(end-direction*length,end,1.0))
 			hook_heads.multimesh.set_instance_color(hook_count,Color(color,1))
 			hook_heads.multimesh.set_instance_custom_data(hook_count,Color(clampi(weapon.equipment_id-15,0,2),visual_time,0,0))
-			var wire_bound: float=maxf(.1,maxf(start.distance_to(owner_view.camera.global_position),end.distance_to(owner_view.camera.global_position))*2.0/maxf(1.0,owner_view.camera.get_viewport().get_visible_rect().size.y))
-			include_bounds(cables,start,wire_bound);include_bounds(cables,end,wire_bound);include_bounds(hook_heads,end,maxf(length,wire_bound*4))
 			hook_count+=1
 	else:segment(start,end,HARPOON_WIDTH,color)
 static func projectile_position(weapon, index: int, fraction: float) -> Vector3:
@@ -323,13 +353,8 @@ func projectile_color(visual) -> Color:
 	if weight>.001:total/=weight;color=Color(total.x,total.y,total.z)
 	projectile_colors[id]=color;return color
 func sprite(node: MultiMeshInstance3D, index: int, at: Vector3, diameter: float, age: float, kind: float, color: Color, seed: float=0.0) -> void:
-	# Quads expand in the vertex shader, beyond their unit-mesh bounds.
-	# Include billboard corners and the minimum on-screen bubble diameter.
-	var radius := maxf(diameter,1.0)
-	if owner_view!=null and is_instance_valid(owner_view.camera):
-		var eye: Camera3D=owner_view.camera
-		radius=maxf(radius,at.distance_to(eye.global_position)*20.0/maxf(1.0,eye.get_viewport().get_visible_rect().size.y))
-	include_bounds(node,at,radius)
+	# Quads expand in the vertex shader; the pools' bounds are one box round
+	# the camera (refresh_bounds), so nothing is measured here.
 	node.multimesh.set_instance_transform(index,Transform3D(Basis.IDENTITY,at))
 	node.multimesh.set_instance_color(index,color)
 	node.multimesh.set_instance_custom_data(index,Color(diameter,clampf(age,0,1),kind,seed))
@@ -341,7 +366,7 @@ func burst(at: Vector3, radius: float, age: float, color: Color, debris: bool=fa
 			var direction := Vector3(cos(j*2.399),sin(j*1.83)*0.6,sin(j*2.399)).normalized()
 			var start := at+direction*radius*(0.05+age)*1.2
 			segment(start,start+direction*radius*0.22*(1-age),0.045*(1-age),Color(color,1-age/0.65))
-	if age<0.25 and light_count<lights.size() and at.distance_to(owner_view.camera.global_position)<300:
+	if age<0.25 and light_count<lights.size() and at.distance_to(eye)<300:
 		var light := lights[light_count]; light.position=at; light.light_color=color; light.light_energy=3*(1-age*4); light.show(); light_count+=1
 func coil_color(equipment: int) -> Color:
 	return Color(line_color(clampi(equipment-3,0,2)+15),1.0)
@@ -430,11 +455,28 @@ func line_color(id: int) -> Color:
 			color=image.get_pixelv(Vector2i(clampi(int(at.x),0,image.get_width()-1),clampi(int(at.y),0,image.get_height()-1)))
 		harpoon_colors[id]=Color(color.r,color.g,color.b,HARPOON_OPACITY)
 	return harpoon_colors[id]
+const BUBBLE_COLOUR := Color("8bbbc8")
+const FOAM_COLOUR := Color("c4e3e9")
 func bubble(at: Vector3, scale: float, opacity: float, kind: int=1, seed: float=0.0) -> void:
-	if bubble_count>=bubbles.multimesh.instance_count or at.distance_squared_to(owner_view.camera.global_position)>160000: return
-	var distance: float=at.distance_to(owner_view.camera.global_position)
-	var visibility: float=(1.0-smoothstep(240.0,400.0,distance))*smoothstep(0.0,.12,1.0-opacity)
-	sprite(bubbles,bubble_count,at,maxf(0.04,scale),1-opacity*visibility,kind,Color("c4e3e9") if kind==7 else Color("8bbbc8"),seed); bubble_count+=1
+	"""A bubble for this frame, drawn by show_bubbles(): dropped beyond 400 m
+	of the camera and faded out from 240 m (Accel.sprite_buffer)."""
+	var colour := FOAM_COLOUR if kind==7 else BUBBLE_COLOUR
+	bubble_requests.append_array(PackedFloat64Array([at.x,at.y,at.z,scale,opacity,kind,seed,colour.r,colour.g,colour.b,colour.a,1.0]))
+func show_bubbles() -> void:
+	"""The frame's bubbles into the pool, in one buffer upload."""
+	var result: Array=Accel.sprite_buffer(bubble_requests,PackedFloat64Array([eye.x,eye.y,eye.z,bubbles.multimesh.instance_count]))
+	bubble_count=int(result[1][0])
+	bubbles.multimesh.buffer=result[0]
+	bubbles.multimesh.visible_instance_count=bubble_count
+func wake_count() -> int:return player_wake.size()/Accel.WAKE_PARTICLE
+func wake_particle(index: int) -> Dictionary:
+	"""One bubble of the engine wash (negative counts from the newest)."""
+	if index<0:index+=wake_count()
+	var s := index*Accel.WAKE_PARTICLE
+	return {"at":Vector3(player_wake[s],player_wake[s+1],player_wake[s+2]),"velocity":Vector3(player_wake[s+3],player_wake[s+4],player_wake[s+5]),
+		"age":player_wake[s+6],"power":player_wake[s+7],"size":player_wake[s+8],"boost":player_wake[s+9]>0.0}
+func add_wake_particle(at: Vector3, velocity: Vector3, age: float, power: float, size: float, boost: bool) -> void:
+	player_wake.append_array(PackedFloat64Array([at.x,at.y,at.z,velocity.x,velocity.y,velocity.z,age,power,size,1.0 if boost else 0.0]))
 const SHOCK_MS := 900.0
 func distort(score: float, at: Vector3, axis: Vector3, width: float, kind: int, age: float, strength: float, phase: float) -> void:
 	"""Offer a refraction quad (distortion.gdshader): a camera-facing shock
@@ -443,7 +485,7 @@ func distort(score: float, at: Vector3, axis: Vector3, width: float, kind: int, 
 	if strength>.01 and owner_view.modern_graphics:distortions.append([score,at,axis,width,kind,age,strength,phase])
 func shock(at: Vector3, diameter: float, age: float, strength: float, reach: float, seed: float) -> void:
 	if age<0 or age>=1:return
-	var distance: float=at.distance_to(owner_view.camera.global_position)
+	var distance: float=at.distance_to(eye)
 	var fade: float=strength*pow(1.0-age,1.5)*smoothstep(0.0,.04,age)*(1.0-smoothstep(reach*.6,reach,distance))
 	distort(2.0+(1.0-age),at,Vector3.UP,diameter,0,age,fade,fposmod(seed*.618,TAU))
 func torpedo_stream(weapon, index: int, visual, at: Vector3, fraction: float) -> void:
@@ -451,7 +493,7 @@ func torpedo_stream(weapon, index: int, visual, at: Vector3, fraction: float) ->
 	var length: float=trail_length(weapon,index,fraction,10.0)
 	if length<.3:return
 	var tail: Vector3=at+back*WeaponForm.TorpedoMesh.TAIL_Z
-	var distance: float=tail.distance_to(owner_view.camera.global_position)
+	var distance: float=tail.distance_to(eye)
 	distort(1.0+1.0/(1.0+distance*.05),tail+back*length*.5,-back*length,1.1,1,0.0,.9*(1.0-smoothstep(80.0,140.0,distance)),fposmod(visual_time*14.0+float(weapon.launch_serials[index]),TAU))
 func show_distortion() -> void:
 	distortions.sort_custom(func(a,b):return a[0]>b[0])
@@ -472,8 +514,8 @@ func show_distortion() -> void:
 	distortion.visible=count>0
 	if count>0:
 		distortion.custom_aabb=bounds
-		var eye: Camera3D=owner_view.camera
-		var water: Environment=eye.environment if eye.environment!=null else eye.get_world_3d().environment
+		var lens: Camera3D=owner_view.camera
+		var water: Environment=lens.environment if lens.environment!=null else lens.get_world_3d().environment
 		distortion.multimesh.mesh.material.set_shader_parameter("scene_exposure",water.tonemap_exposure if water!=null else 1.0)
 func torpedo_tail(weapon, index: int, visual, at: Vector3) -> void:
 	var key:=str(weapon.get_instance_id())+":"+str(index)
@@ -517,62 +559,114 @@ func show_torpedo_wakes() -> void:
 func update_player_wake(region, milliseconds: float) -> void:
 	var dt := maxf(0,milliseconds*.001)
 	var anchor: Vector3=owner_view.world.geography.anchor
-	for particle in player_wake:
-		particle.age+=dt;particle.at+=particle.velocity*dt
-	player_wake=player_wake.filter(func(particle):return particle.age<2.4)
 	if owner_view.world.session.docked:
-		player_wake.clear();wake_previous.clear();wake_timer=0;return
+		player_wake.clear();wake_previous.clear();wake_timer=0;trails.clear();return
 	var model=owner_view.player_model
-	if model==null:return
-	var frame: Transform3D=model.global_transform
+	var frame := Transform3D.IDENTITY
 	var outlets: Array[Vector3]=[]
-	for local in model.exhaust_outlets():outlets.append(frame*local+anchor)
-	if wake_previous.size()!=outlets.size():wake_previous=outlets.duplicate()
-	# A lost hull runs no engines; the bubbles already out rise on.
-	if dt>0 and region.player.health.hull>0:
-		var power: float=clampf(region.player.throttle/100.0,0,1)
-		var boosting: bool=region.player.boost_active and not region.cinematic()
-		var interval := .012 if boosting else lerpf(.24,.035,power)
-		wake_timer=minf(wake_timer+dt,interval*8)
-		while wake_timer>=interval:
-			wake_timer-=interval
-			for side in outlets.size():
-				var at := wake_previous[side].lerp(outlets[side],clampf(1.0-wake_timer/dt,0,1))
-				# Deterministic turbulence is sampled once at birth, never per frame.
-				var phase := float(wake_serial)*2.399963
-				var scatter := frame.basis.x*cos(phase)+frame.basis.y*sin(phase)
-				var size := .16+.22*(sin(phase*1.7)*.5+.5)
-				# Boost leaves a dense white wash from the same engine outlets.
-				# Each particle keeps its birth state so the trail fades naturally
-				# when boost ends, without changing speed or gameplay randomness.
-				player_wake.append({"at":at+scatter*(.38 if boosting else .22),"velocity":frame.basis.z*(18.0 if boosting else 3+power*4)+scatter*(1.4 if boosting else .85)+Vector3.UP*.9,"age":0.0,"power":power,"size":size*(2.8 if boosting else 1.0),"boost":boosting})
-				wake_serial+=1
-		wake_previous=outlets.duplicate()
+	if model!=null:
+		frame=model.global_transform
+		for local in model.exhaust_outlets():outlets.append(frame*local+anchor)
+		if wake_previous.size()!=outlets.size():wake_previous=outlets.duplicate()
+	# A lost hull runs no engines; the bubbles already out rise on. Without a
+	# hull the wash still ages but is not drawn.
+	var emitting: bool=model!=null and dt>0 and region.player.health.hull>0
+	var boosting: bool=region.player.boost_active and not region.cinematic()
+	var basis: Basis=frame.basis
+	var params := PackedFloat64Array([dt,1.0 if emitting else 0.0,1.0 if model!=null else 0.0,clampf(region.player.throttle/100.0,0,1),1.0 if boosting else 0.0,wake_timer,wake_serial,
+		anchor.x,anchor.y,anchor.z,eye.x,eye.y,eye.z,basis.x.x,basis.x.y,basis.x.z,basis.y.x,basis.y.y,basis.y.z,basis.z.x,basis.z.y,basis.z.z,outlets.size()])
+	for point in outlets:params.append_array(PackedFloat64Array([point.x,point.y,point.z]))
+	for point in wake_previous:params.append_array(PackedFloat64Array([point.x,point.y,point.z]))
+	# Each bubble keeps its birth state, so the wash fades naturally when boost
+	# ends, without changing speed or gameplay randomness.
+	var result: Array=Accel.wake_update(player_wake,params)
+	player_wake=result[0];bubble_requests.append_array(result[1])
+	wake_timer=result[2][0];wake_serial=int(result[2][1])
+	if emitting:wake_previous=outlets.duplicate()
+	if model==null:return
 	# The pumpjets' stream bends the water just behind each outlet.
 	var thrust: float=clampf(region.player.throttle/100.0,0,1)
 	var surge: bool=region.player.boost_active and not region.cinematic()
+	var trailed := FrameProfile.begin()
+	if trails_enabled and owner_view.modern_graphics:
+		trails.advance(dt,outlets,1.0 if surge else thrust,region.player.health.hull>0 and (thrust>.05 or surge))
+		trails.draw(anchor,eye,outlets)
+	elif trails.sample_count()>0:trails.clear()
+	FrameProfile.add("Engine trails",trailed)
 	if region.player.health.hull>0 and (thrust>.05 or surge):
 		var back: Vector3=frame.basis.z.normalized()
 		var length: float=12.0 if surge else lerpf(3.0,7.0,thrust)
 		for side in outlets.size():
 			var middle: Vector3=outlets[side]-anchor+back*length*.5
 			distort(.5,middle,-back*length,1.6 if surge else lerpf(.8,1.3,thrust),1,0.0,1.0 if surge else lerpf(.4,.8,thrust),fposmod(visual_time*(6.0+thrust*8.0)+side*2.1,TAU))
-	for particle in player_wake:
-		var age: float=particle.age/2.4
-		var boosted: bool=particle.get("boost",false)
-		var opacity: float=smoothstep(0.0,.02,age)*pow(1.0-age,1.4)*(1.0 if boosted else lerpf(.28,.8,particle.power))
-		var at: Vector3=particle.at-anchor
-		var distance: float=at.distance_to(owner_view.camera.global_position)
-		opacity*=smoothstep(4.0,12.0,distance)*(1.0-smoothstep(240.0,400.0,distance))
-		if opacity<=.001 or bubble_count>=bubbles.multimesh.instance_count:continue
-		sprite(bubbles,bubble_count,at,particle.size*(1.0+age*1.8),1-opacity,3 if boosted else 2,Color("eefaff") if boosted else Color("c4e3e9"));bubble_count+=1
+func update_ship_trails(region, dt: float) -> void:
+	"""Trails for the nearest ships under way; a ship that drops out of the
+	choice (too far, stopped, wrecked or gone) leaves its trail to fade."""
+	if not trails_enabled or not owner_view.modern_graphics or owner_view.world.session.docked:
+		if not ship_trails.is_empty():clear_ship_trails()
+		return
+	var anchor: Vector3=owner_view.world.geography.anchor
+	var camera: Vector3=eye
+	var candidates: Array=[]
+	for actor in region.enemies+region.friends:
+		if actor.is_creature or actor.health.hull<=0 or actor.state in [3,4]:continue
+		# Of the water's other things, only a freighter has engines.
+		var kind=actor.get("kind")
+		if kind!=null and kind!="freighter":continue
+		var entry=owner_view.objects.get(actor.get_instance_id())
+		if entry==null or not is_instance_valid(entry.visual) or not entry.visual.visible:continue
+		var distance: float=entry.visual.global_position.distance_to(camera)
+		if distance<SHIP_TRAIL_RANGE:candidates.append([distance,actor.get_instance_id(),entry.visual])
+	candidates.sort_custom(func(a,b):return a[0]<b[0])
+	var chosen := {}
+	for i in mini(candidates.size(),ship_trail_limit):
+		var id: int=candidates[i][1];var visual=candidates[i][2]
+		chosen[id]=true
+		if not ship_trails.has(id):
+			var made := EngineTrails.new();add_child(made)
+			ship_trails[id]={"trails":made,"last":Vector3.INF,"speed":0.0}
+		var item: Dictionary=ship_trails[id]
+		var frame: Transform3D=visual.global_transform
+		var outlets: Array[Vector3]=[]
+		for local in visual.exhaust_outlets():outlets.append(frame*local+anchor)
+		var at: Vector3=frame.origin+anchor
+		if dt>0.0:
+			var moved: float=at.distance_to(item.last)/dt if item.last.is_finite() else 0.0
+			# A region change moves a ship by far more than it can swim.
+			if moved<400.0:item.speed=lerpf(item.speed,moved,1.0-exp(-dt*6.0))
+			item.last=at
+		item.trails.advance(dt,outlets,clampf(item.speed/SHIP_TRAIL_FULL,0.0,1.0),item.speed>SHIP_TRAIL_IDLE)
+		item.trails.draw(anchor,camera,outlets)
+	for id in ship_trails.keys():
+		if chosen.has(id):continue
+		var fading=ship_trails[id].trails
+		var last: Array[Vector3]=fading.previous
+		fading.advance(dt,last,0.0,false)
+		if fading.sample_count()==0:fading.queue_free();ship_trails.erase(id)
+		else:fading.draw(anchor,camera,last)
+
 func update(region, milliseconds: int, render_milliseconds: float=-1.0) -> void:
+	var since := FrameProfile.begin()
+	update_effects(region,milliseconds,render_milliseconds)
+	FrameProfile.add("Effects",since)
+
+func update_effects(region, milliseconds: int, render_milliseconds: float=-1.0) -> void:
+	eye=owner_view.camera.global_position
 	effect_bounds.clear()
 	segment_count=0; ribbon_count=0; hook_count=0; burst_count=0; bubble_count=0; projectile_count=0; light_count=0; blood_count=0; puff_count=0
+	bubble_requests.clear()
 	# Simulation time keeps filaments and tether detail still in Action Freeze.
 	visual_time=float(region.elapsed_ms+owner_view.world.accumulator)*.001
+	var part := FrameProfile.begin()
 	update_player_wake(region,float(milliseconds) if render_milliseconds<0 else render_milliseconds)
-	wrecks.update(region,float(milliseconds) if render_milliseconds<0 else render_milliseconds,owner_view.world.geography.anchor,owner_view.camera.global_position,owner_view.modern_graphics and aftermath_enabled)
+	FrameProfile.add("Wake",part)
+	var trailed := FrameProfile.begin()
+	update_ship_trails(region,maxf(0.0,(float(milliseconds) if render_milliseconds<0 else render_milliseconds)*.001))
+	FrameProfile.add("Engine trails",trailed)
+	part=FrameProfile.begin()
+	wrecks.update(region,float(milliseconds) if render_milliseconds<0 else render_milliseconds,owner_view.world.geography.anchor,eye,owner_view.modern_graphics and aftermath_enabled)
+	FrameProfile.add("Wrecks",part)
+	part=FrameProfile.begin()
 	for light in lights: light.hide()
 	for node in projectile_nodes.values(): node.hide()
 	for form in modern_forms.values():form.hide()
@@ -631,7 +725,8 @@ func update(region, milliseconds: int, render_milliseconds: float=-1.0) -> void:
 							var side := Vector3(sin(j*2.4+region.elapsed_ms*.002),cos(j*1.7),0)*float(j)*.035
 							bubble(at-velocity*float(j)/5+side,.12+float(j)*.014,.36-float(j)*.023)
 	if enhanced_weapons:show_torpedo_wakes()
-
+	FrameProfile.add("Weapons",part)
+	part=FrameProfile.begin()
 	for hook in region.fishing:
 		if hook.target!=null:
 			hook_line(hook_muzzle(region,hook.weapon),owner_view.world.render_pose(hook.target).origin,hook.weapon)
@@ -665,13 +760,16 @@ func update(region, milliseconds: int, render_milliseconds: float=-1.0) -> void:
 	for i in range(blood_count,blood_clouds.size()): blood_clouds[i].hide()
 	if puff_count>0 and not puffs.multimesh.mesh.material.has_meta("atlas_checked"):
 		puffs.multimesh.mesh.material.set_meta("atlas_checked",true); blood_atlas()
+	FrameProfile.add("Bubbles and blasts",part)
+	part=FrameProfile.begin()
 	segments.multimesh.visible_instance_count=segment_count
 	ribbons.multimesh.visible_instance_count=ribbon_count
 	cables.multimesh.visible_instance_count=hook_count;hook_heads.multimesh.visible_instance_count=0
 	bursts.multimesh.visible_instance_count=burst_count
-	bubbles.multimesh.visible_instance_count=bubble_count
+	show_bubbles()
 	puffs.multimesh.visible_instance_count=puff_count
 	refresh_bounds()
 	show_distortion()
+	FrameProfile.add("Distortion",part)
 func _exit_tree() -> void:
 	for node in [segments,ribbons,cables,hook_heads,bursts,bubbles,puffs,distortion]: node.multimesh=null

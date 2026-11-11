@@ -51,8 +51,11 @@ func reset_capsule() -> void:
 
 func detonate() -> void:
 	# The blast reaches the ship that set it off if it is still within thirty
-	# metres, measured as the phone game does, on the signed offsets.
-	if target!=null and trigger_delta.all(func(value):return value<MINE_TRIGGER):target.health.damage(MINE_BLAST)
+	# metres. The phone game compared the signed offsets, so a ship that fled
+	# to the mine's far side on every axis was hit from any distance; the
+	# cube here is the trigger's own, so outrunning the two-second fuse
+	# escapes the blast whichever way the ship turns.
+	if target!=null and within(trigger_delta,[0,0,0],MINE_TRIGGER):target.health.damage(MINE_BLAST)
 	state=999;health.enabled=false;events.append("killed")
 
 func capture(_session) -> bool:

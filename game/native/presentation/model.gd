@@ -46,6 +46,8 @@ var headlight_lenses_on := true
 var headlights_powered := true
 var headlight_materials := {}
 var current_bones: Array = []
+## Which posed bones current_bones are (library.native_bones_cache's key).
+var bones_key := ""
 var elapsed := 0
 var machinery := false
 var machinery_sample := -1
@@ -349,7 +351,7 @@ func refresh() -> void:
 	if not library.native_bones_cache.has(bone_key):
 		if library.native_bones_cache.size()>=1024: library.native_bones_cache.erase(library.native_bones_cache.keys()[0])
 		library.native_bones_cache[bone_key]=sample_bones(sample)
-	current_bones=library.native_bones_cache[bone_key]
+	current_bones=library.native_bones_cache[bone_key];bones_key=bone_key
 	if use_replacement_geometry and replacement==null and Mods.has_model(str(record.model)):
 		replacement=Mods.instance_model(str(record.model),replacement_bounds())
 		if replacement!=null: add_child(replacement)
@@ -438,8 +440,23 @@ func _exit_tree() -> void:
 		if owner_node.is_queued_for_deletion():release_mesh();return
 		owner_node=owner_node.get_parent()
 
+func analysis(kind: String, work: Callable) -> Variant:
+	"""What work works out from this hull's posed geometry, shared by every
+	instance of the hull in this pose (library.hull_analysis). A replacement
+	model is measured on its own."""
+	if replacement!=null or bones_key.is_empty():return work.call()
+	var key := kind+":"+str(record.id)+":"+bones_key+":"+str(record.get("textures",[]))
+	if not library.hull_analysis.has(key):
+		if library.hull_analysis.size()>=4096:library.hull_analysis.clear()
+		library.hull_analysis[key]=work.call()
+	return library.hull_analysis[key]
+
 func solid_bounds() -> AABB:
 	if solid_aabb_ready: return solid_aabb
+	solid_aabb=analysis("solid",measure_solid_bounds);solid_aabb_ready=true
+	return solid_aabb
+
+func measure_solid_bounds() -> AABB:
 	var bone_for_vertex: Array = []
 	for i in source.bones.size():
 		for _v in int(source.bones[i].vertices): bone_for_vertex.append(i)
@@ -453,7 +470,6 @@ func solid_bounds() -> AABB:
 			var point := Library.matrix(current_bones[bone_for_vertex[index]])*Library.point(source.vertices,index*3)
 			if first: result=AABB(point,Vector3.ZERO); first=false
 			else: result=result.expand(point)
-	solid_aabb=result; solid_aabb_ready=true
 	return result
 
 ## The engines of the original hulls seen from astern, in model units (x, y):
@@ -470,6 +486,11 @@ func exhaust_outlets() -> Array[Vector3]:
 	each engine. A hull without a measured layout (a replacement model)
 	uses two outlets either side of its stern."""
 	if has_meta("exhaust_outlets"):return get_meta("exhaust_outlets")
+	var outlets: Array[Vector3]=analysis("outlets",measure_exhaust_outlets)
+	set_meta("exhaust_outlets",outlets)
+	return outlets
+
+func measure_exhaust_outlets() -> Array[Vector3]:
 	var bounds := solid_bounds()
 	var outlets: Array[Vector3]=[]
 	var layout: Array=ENGINE_OUTLETS.get(int(record.id),[]) if replacement==null else []
@@ -484,7 +505,6 @@ func exhaust_outlets() -> Array[Vector3]:
 				if Vector2(point.x,point.y).distance_squared_to(engine)<2.25:stern=maxf(stern,point.z)
 			if stern==-INF:stern=bounds.end.z
 			outlets.append(Vector3(engine.x,engine.y,stern+.3))
-	set_meta("exhaust_outlets",outlets)
 	return outlets
 
 func headlight_rig() -> Array:
@@ -495,9 +515,10 @@ func headlight_rig() -> Array:
 		for i in mounts.size():custom.append({"frame":Transform3D(Basis(Vector3.UP,deg_to_rad(12 if i==0 else -12)),mounts[i]),"tint":source_rig.DEFAULT_TINT})
 		return custom
 	if not has_meta("headlight_rig"):
-		var rig: Array=source_rig.describe(source,current_bones)
-		for lamp in rig:lamp["tint"]=source_rig.tint(lamp.texture_regions,library,record.textures)
-		set_meta("headlight_rig",rig)
+		set_meta("headlight_rig",analysis("rig",func():
+			var rig: Array=source_rig.describe(source,current_bones)
+			for lamp in rig:lamp["tint"]=source_rig.tint(lamp.texture_regions,library,record.textures)
+			return rig))
 	return get_meta("headlight_rig")
 
 func headlight_frames() -> Array:
@@ -517,25 +538,27 @@ const RED_FLANKS := {1:1.5}
 
 func tail_lamp_faces() -> Dictionary:
 	"""Stern pane index -> CabinWindows.STERN_* kind."""
-	if not has_meta("tail_lamp_faces"):
-		var kind: int=STERN_PANES.get(int(record.id),CabinWindows.STERN_LAMP) if replacement==null else CabinWindows.STERN_LAMP
-		var faces := {}
-		for index in CabinWindows.tail_faces(source,current_bones):faces[index]=kind
-		if replacement==null and RED_FLANKS.has(int(record.id)):
-			var points: Array[Vector3]=preload("res://native/presentation/headlight_rig.gd").posed_vertices(source,current_bones)
-			var lenses: Dictionary=headlight_lens_faces()
-			for index in source.polygons.size():
-				var polygon: Dictionary=source.polygons[index]
-				if lenses.has(index) or not CabinWindows.is_glass(polygon,1.0) or CabinWindows.is_pane(source,polygon):continue
-				var x := 0.0
-				for vertex in polygon.indices:x+=points[int(vertex)].x
-				if absf(x/polygon.indices.size())>=RED_FLANKS[int(record.id)]:faces[index]=CabinWindows.STERN_LAMP
-		set_meta("tail_lamp_faces",faces)
+	if not has_meta("tail_lamp_faces"):set_meta("tail_lamp_faces",analysis("tails",measure_tail_lamp_faces))
 	return get_meta("tail_lamp_faces")
+
+func measure_tail_lamp_faces() -> Dictionary:
+	var kind: int=STERN_PANES.get(int(record.id),CabinWindows.STERN_LAMP) if replacement==null else CabinWindows.STERN_LAMP
+	var faces := {}
+	for index in CabinWindows.tail_faces(source,current_bones):faces[index]=kind
+	if replacement==null and RED_FLANKS.has(int(record.id)):
+		var points: Array[Vector3]=preload("res://native/presentation/headlight_rig.gd").posed_vertices(source,current_bones)
+		var lenses: Dictionary=headlight_lens_faces()
+		for index in source.polygons.size():
+			var polygon: Dictionary=source.polygons[index]
+			if lenses.has(index) or not CabinWindows.is_glass(polygon,1.0) or CabinWindows.is_pane(source,polygon):continue
+			var x := 0.0
+			for vertex in polygon.indices:x+=points[int(vertex)].x
+			if absf(x/polygon.indices.size())>=RED_FLANKS[int(record.id)]:faces[index]=CabinWindows.STERN_LAMP
+	return faces
 
 func headlight_lens_faces() -> Dictionary:
 	if not has_meta("headlight_lens_faces"):
-		set_meta("headlight_lens_faces",preload("res://native/presentation/headlight_rig.gd").lens_faces(source,current_bones,headlight_rig()))
+		set_meta("headlight_lens_faces",analysis("lenses",func():return preload("res://native/presentation/headlight_rig.gd").lens_faces(source,current_bones,headlight_rig())))
 	return get_meta("headlight_lens_faces")
 
 func set_headlight_power(on: bool) -> void:

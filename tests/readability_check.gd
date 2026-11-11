@@ -121,38 +121,37 @@ func run():
  check_helm_response(TestPlayer,player.stats,app.world.region.sine)
  var effects=app.view.combat;effects.reset()
  for i in 20:effects.update(app.world.region,40)
- expect(effects.player_wake.size()>8 and effects.bubble_count>0,"Player has a rendered stern wake")
- var emitted: Vector3=effects.player_wake[-1].at-app.world.geography.anchor
+ expect(effects.wake_count()>8 and effects.bubble_count>0,"Player has a rendered stern wake")
+ var emitted: Vector3=effects.wake_particle(-1).at-app.world.geography.anchor
  var nearest:=INF
  for outlet in model.exhaust_outlets():nearest=minf(nearest,(model.global_transform.affine_inverse()*emitted).distance_to(outlet))
  expect(nearest<1.0,"Wake emits from the engines")
- var anchored: Vector3=effects.player_wake[0].at
+ var anchored: Vector3=effects.wake_particle(0).at
  app.world.geography.anchor+=Vector3(1000,0,0);effects.update(app.world.region,0)
- expect(effects.player_wake[0].at==anchored,"Existing wake stays in world coordinates")
+ expect(effects.wake_particle(0).at==anchored,"Existing wake stays in world coordinates")
  app.world.geography.anchor-=Vector3(1000,0,0)
- var tracked: Dictionary=effects.player_wake[0]
- var before_age: float=tracked.age
+ var before_age: float=effects.wake_particle(0).age
  app.world.accumulator=8;app.view._process(.008)
- expect(is_equal_approx(tracked.age,before_age+.008),"Wake advances on frames between simulation ticks")
+ expect(is_equal_approx(effects.wake_particle(0).age,before_age+.008),"Wake advances on frames between simulation ticks")
  app.world.accumulator=16;app.view._process(.008)
  app.world.region.elapsed_ms+=40;app.world.accumulator=0;app.view._process(.024)
- expect(is_equal_approx(tracked.age,before_age+.040),"Wake does not double-count interpolation at the next tick")
+ expect(is_equal_approx(effects.wake_particle(0).age,before_age+.040),"Wake does not double-count interpolation at the next tick")
  app.view._process(0)
- expect(is_equal_approx(tracked.age,before_age+.040),"Paused simulation does not age its wake")
+ expect(is_equal_approx(effects.wake_particle(0).age,before_age+.040),"Paused simulation does not age its wake")
  effects.update(app.world.region,5000)
- expect(effects.player_wake.size()<=16,"Expired wake clears after a long step, with bounded replacement particles")
+ expect(effects.wake_count()<=16,"Expired wake clears after a long step, with bounded replacement particles")
  # Boost is a distinct camera and engine-wash state, on the visual clock.
  effects.reset();player.boost_active=false
  for i in 20:effects.update(app.world.region,40)
- var cruising_count: int=effects.player_wake.size()
- var cruising_size: float=effects.player_wake[-1].size
+ var cruising_count: int=effects.wake_count()
+ var cruising_size: float=effects.wake_particle(-1).size
  effects.reset();player.boost_active=true
  for i in 20:effects.update(app.world.region,40)
- expect(effects.player_wake.size()>cruising_count*2 and effects.player_wake[-1].size>cruising_size*1.5,"Boost produces a denser, larger engine wash than cruising")
- expect(effects.player_wake.all(func(p):return p.boost),"Boost wash keeps a distinct birth state")
- var boosted_particle: Dictionary=effects.player_wake[0]
+ expect(effects.wake_count()>cruising_count*2 and effects.wake_particle(-1).size>cruising_size*1.5,"Boost produces a denser, larger engine wash than cruising")
+ expect(range(effects.wake_count()).all(func(i):return effects.wake_particle(i).boost),"Boost wash keeps a distinct birth state")
+ var boosted_particle: Dictionary=effects.wake_particle(0)
  player.boost_active=false;effects.update(app.world.region,40)
- expect(boosted_particle.boost and not effects.player_wake[-1].boost,"Ending boost keeps existing foam and starts ordinary exhaust")
+ expect(boosted_particle.boost and not effects.wake_particle(-1).boost,"Ending boost keeps existing foam and starts ordinary exhaust")
  effects.reset();player.health.hull=0;effects.update(app.world.region,40)
  expect(effects.player_wake.is_empty(),"Destroyed engines emit no new wash")
  player.health.hull=player.health.max_hull;player.boost_active=true

@@ -59,6 +59,9 @@ var headlight_strength := 1.0
 var water_colour := OceanOptions.WATER_COLOUR_DEFAULT
 var fps_counter := preload("res://native/presentation/fps_counter.gd").new()
 var show_fps := false
+var frame_timings := false
+const FpsCounter = preload("res://native/presentation/fps_counter.gd")
+const FrameProfile = preload("res://native/presentation/frame_profile.gd")
 var player_face: Array = [87,78,68,20,42,-1]
 ## The character sheet's imported picture, if any (session.face_photo).
 var player_photo := ""
@@ -966,6 +969,11 @@ func discord_context() -> Dictionary:
 
 func _process(delta: float) -> void:
 	if session==null: return
+	var since := FrameProfile.begin()
+	flight_frame(delta)
+	FrameProfile.add("Game",since)
+
+func flight_frame(delta: float) -> void:
 	if is_instance_valid(cover):lift_cover(delta)
 	GraphicsQuality.update_frame_generation(get_viewport(),quality,page.is_empty() and get_window().has_focus())
 	if GraphicsQuality.upscaler_failed(get_viewport()): update_render_resolution()
@@ -1006,7 +1014,9 @@ func _process(delta: float) -> void:
 	if session.docked and page not in ["departure","transit","opening"]: world.advance_docked(minf(delta,.1))
 	if page.is_empty() and not session.docked:
 		watch_catches(world.region)
+		var simulated := FrameProfile.begin()
 		world.advance(delta,flight_input(delta))
+		FrameProfile.add("Simulation",simulated)
 		if session.docked: finish_docking()
 		else:
 			collect_damage_bearings();check_hull_buzz()
@@ -2161,6 +2171,7 @@ func read_settings() -> void:
 	quality=GraphicsQuality.read(config);headlight_strength=GraphicsQuality.headlight_strength(config)
 	water_colour=OceanOptions.water_colour(config)
 	show_fps=bool(config.get_value("view","show_fps",false))
+	frame_timings=FpsCounter.profiling(config)
 	touch.mode=setting_index(config,"input","touch",0,2)
 	touch.drag_anywhere=bool(config.get_value("input","touch_drag_anywhere",false))
 	touch.fixed_stick=bool(config.get_value("input","touch_fixed_stick",false))
@@ -2280,7 +2291,7 @@ func apply_graphics() -> void:
 	abyss.set_atmosphere(graphics)
 	abyss.set_water_colour(water_colour)
 	if rebuild:view.revision=-1
-	fps_counter.set_enabled(show_fps)
+	fps_counter.set_enabled(show_fps,frame_timings)
 	var shadows: int=quality.shadows if modern_graphics else 3
 	view.set_shadow_level(shadows);abyss.set_shadow_level(shadows)
 	apply_headlights()

@@ -86,7 +86,7 @@ func run() -> void:
 	game.apply_demo();await settle(10)
 	expect(game.page.is_empty() and game.session.ship.id==10 and game.session.ship.equipment[0].id==42,"Apply enters flight with the selected real hull and story weapon")
 	expect(game.world.region.player.throttle==0 and game.world.region.player.throttle_target==0,"The range starts stopped for immediate inspection")
-	game.view.combat.player_wake.append({"at":Vector3.ZERO,"velocity":Vector3.ZERO,"age":.1,"power":.5,"size":.1,"boost":true})
+	game.view.combat.add_wake_particle(Vector3.ZERO,Vector3.ZERO,.1,.5,.1,true)
 	game.reset_demo()
 	expect(game.view.combat.player_wake.is_empty(),"Restarting the same hull clears the previous run's boost wake")
 	await capture("range")

@@ -97,10 +97,33 @@ NVIDIA_SPLASH = 'abyssal-splash-nvidia.png'
 SPLASH_MILLISECONDS = 2500
 
 
+# The compiled helpers each platform loads (accel/build.py writes them to
+# game/accel/bin). The web build, and any platform whose library was not
+# built, uses the GDScript twins in game/native/accel.gd instead.
+ACCEL='game/accel/abyssal_accel.gdextension'
+ACCEL_LIBRARIES={'linux':['libabyssal_accel.linux.x86_64.so'],'linux-arm64':['libabyssal_accel.linux.arm64.so'],
+    'windows':['abyssal_accel.windows.x86_64.dll'],'windows-arm64':['abyssal_accel.windows.arm64.dll'],
+    'macos':['libabyssal_accel.macos.dylib'],'android':['libabyssal_accel.android.arm64.so','libabyssal_accel.android.x86_64.so']}
+
+def stage_accel(stage, platform):
+    """Stage the compiled helpers for this platform where they are built;
+    returns whether they were."""
+    libraries=[ROOT/'game/accel/bin'/name for name in ACCEL_LIBRARIES.get(platform,[])]
+    if not libraries:return False
+    if not all(library.is_file() for library in libraries):
+        print(f'{platform}: compiled helpers not built (python3 accel/build.py {platform}); the package uses the GDScript ones',file=__import__('sys').stderr)
+        return False
+    (stage/'accel/bin').mkdir(parents=True,exist_ok=True)
+    shutil.copyfile(ROOT/ACCEL,stage/'accel'/pathlib.Path(ACCEL).name)
+    for library in libraries:shutil.copyfile(library,stage/'accel/bin'/library.name)
+    return True
+
 def stage_project(stage, platform, version="0.1.0-preview.5", version_code=5, template=None, sdks=(), nvidia_artwork=None):
     names=json.loads((ROOT/'source-manifest.json').read_text())['files']
     for name in names:
         if not name.startswith('game/'):continue
+        # The compiled helpers' description comes with their libraries alone.
+        if name==ACCEL:continue
         # Vendor-attributed artwork belongs to the packages with their SDKs.
         if name.startswith(SDK_ARTWORK) and not sdks:continue
         # Only the splash the package shows; NVIDIA's artwork brings its own.
@@ -111,6 +134,7 @@ def stage_project(stage, platform, version="0.1.0-preview.5", version_code=5, te
         if source.is_symlink() or (source.suffix not in {'.gd','.gdshader','.gdshaderinc','.tscn','.godot','.uid','.svg','.otf','.import'} and name not in ARTWORK and name not in AUDIO and name != RECIPE):raise ValueError('Unexpected runtime source: '+name)
         if name in AUDIO:verify_audio(source,name)
         target=stage/pathlib.Path(name).relative_to('game');target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(source,target)
+    stage_accel(stage,platform)
     settings=stage/'project.godot'
     text=settings.read_text()
     if sdks:

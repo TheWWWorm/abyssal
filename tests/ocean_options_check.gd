@@ -129,6 +129,9 @@ func run() -> void:
 	await press(game.settings_panel,"marine_snow")
 	await check_motion_cues(game)
 	await check_small_fish(game)
+	expect(not game.graphics.engine_trails and not game.view.combat.trails_enabled,"A dive saved without engine trails leaves no wake")
+	await press(game.settings_panel,"engine_trails")
+	expect(game.graphics.engine_trails and game.view.combat.trails_enabled,"Engine trails start at once, even while frozen")
 	await press(game.settings_panel,"cabin_lights")
 	expect(not dark_cabin(game.view.player_model) and game.view.player_model.get_instance_id()==model_id,"The existing hull gains light without being replaced")
 	await press(game.settings_panel,"cabin_lights")
@@ -244,20 +247,34 @@ func check_small_fish(game) -> void:
 	var kinds_seen: Dictionary={}
 	for kind in fish.kinds:kinds_seen[kind]=true
 	expect(kinds_seen.size()==3 and fish.counts.has(1),"The water holds schools, loose groups and single fish")
-	var reach_ok: bool=fish.places.size()==fish.kinds.size()
-	for i in fish.places.size():
+	var reach_ok: bool=fish.state.size()==fish.kinds.size()*fish.Accel.FISH_SLOT
+	var near_hull: Vector3=fish.material.get_shader_parameter("hull")
+	for i in fish.kinds.size():
 		var period: Vector3=fish.PERIODS[fish.kinds[i]];var wander: Vector3=fish.WANDERS[fish.kinds[i]]
-		reach_ok=reach_ok and absf(fish.places[i].x)<=period.x*.5+wander.x+fish.offsets[i].length()+.01 and absf(fish.places[i].y)<=period.y*.5+wander.y+fish.offsets[i].length()+.01
-	expect(reach_ok,"Fish stay in the block of water round the camera")
+		var place: Vector4=fish.place(i);var flown: float=fish.flight_offset(i).length()
+		reach_ok=reach_ok and absf(place.x-near_hull.x)<=period.x*.5+wander.x+flown+.01 and absf(place.y-near_hull.y)<=period.y*.5+wander.y+flown+.01
+	expect(reach_ok,"Fish stay in the block of water round the hull")
 	# Fish are anchored in the open world, however far out the eye is.
 	var eye := [4.0e6+11.5,-1.3e5,-7.2e6]
 	var far_hull := Vector3(0,-1000,0)
+	# The camera swinging round a hull that stays put shows the same fish.
 	fish.update(0.0,10.0,eye,Vector3.ZERO,Vector3.ZERO,Vector3.ZERO,far_hull,20000.0)
-	var first: PackedVector4Array=fish.places.duplicate()
+	var before: PackedByteArray=fish.drawn_slots()
+	fish.update(0.0,10.0,[eye[0]+12.0,eye[1]+5.0,eye[2]-9.0],Vector3.ZERO,Vector3.ZERO,Vector3(12.0,5.0,-9.0),far_hull,20000.0)
+	expect(fish.drawn_slots()==before,"Swinging the camera round the hull neither brings fish in nor takes them away")
+	# Fishing grounds: rich and barren water, changing gradually along a route.
+	var rich := 0.0;var poor := 1.0;var steep := 0.0;var last: float=fish.richness(0.0,0.0)
+	for step in range(1,400):
+		var here: float=fish.richness(step*20.0,step*7.0)
+		rich=maxf(rich,here);poor=minf(poor,here);steep=maxf(steep,absf(here-last));last=here
+	expect(rich>.9 and poor<.2 and steep<.15,"The open water has rich and barren grounds that change gradually")
+	fish.update(0.0,10.0,eye,Vector3.ZERO,Vector3.ZERO,Vector3.ZERO,far_hull,20000.0)
+	var first := PackedVector4Array()
+	for i in fish.kinds.size():first.append(fish.place(i))
 	fish.update(0.0,10.0,[eye[0]+3.0,eye[1],eye[2]],Vector3.ZERO,Vector3.ZERO,Vector3.ZERO,far_hull,20000.0)
 	var anchored := true
 	for i in first.size():
-		if absf(first[i].x)<fish.PERIODS[fish.kinds[i]].x*.5-fish.WANDERS[fish.kinds[i]].x-4.0:anchored=anchored and absf(first[i].x-fish.places[i].x-3.0)<.01
+		if absf(first[i].x)<fish.PERIODS[fish.kinds[i]].x*.5-fish.WANDERS[fish.kinds[i]].x-4.0:anchored=anchored and absf(first[i].x-fish.place(i).x-3.0)<.01
 	expect(anchored,"Fish stay put in the water while the eye moves past, kilometres out")
 	# Fish dart off the path of a moving hull, so they learn its velocity.
 	fish.last_hull=Vector3.INF;fish.hull_motion=Vector3.ZERO
@@ -265,29 +282,39 @@ func check_small_fish(game) -> void:
 	var motion: Vector3=fish.material.get_shader_parameter("hull_motion")
 	expect(motion.distance_to(Vector3(0,0,-80))<2.0,"Fish know how fast and which way the hull is going")
 	# A single fish swims away from a hull that comes close and stops...
-	var single: int=fish.kinds.find(fish.SINGLE)
-	fish.blocks[single]=Vector3.INF;fish.update(0.0,10.0,eye,Vector3.ZERO,Vector3.ZERO,Vector3.ZERO,far_hull,20000.0)
-	var spot: Vector4=fish.places[single]
+	var single := -1
+	for ground in 60:
+		var probe := [eye[0]+ground*fish.GROUND,eye[1],eye[2]]
+		fish.update(0.0,10.0,probe,Vector3.ZERO,Vector3.ZERO,Vector3.ZERO,far_hull,20000.0)
+		for slot in fish.kinds.size():
+			if fish.kinds[slot]==fish.SINGLE and fish.holds_fish(slot):single=slot;break
+		if single>=0:eye=probe;break
+	expect(single>=0,"Some water holds single fish")
+	if single<0:return
+	fish.forget_block(single);fish.update(0.0,10.0,eye,Vector3.ZERO,Vector3.ZERO,Vector3.ZERO,far_hull,20000.0)
+	var spot: Vector4=fish.place(single)
 	var hull_at: Vector3=Vector3(spot.x,spot.y,spot.z+6.0)
 	fish.last_hull=Vector3.INF;fish.hull_motion=Vector3.ZERO
 	for step in 20:fish.update(.1,10.0+step*.1,eye,Vector3.ZERO,Vector3.ZERO,Vector3.ZERO,hull_at,20000.0)
-	spot=fish.places[single]
+	spot=fish.place(single)
 	expect(Vector3(spot.x,spot.y,spot.z).distance_to(hull_at)>9.0,"A fish swims away from a hull that comes near")
 	# ...but a hull at full speed still overtakes it.
-	fish.blocks[single]=Vector3.INF;fish.update(0.0,12.0,eye,Vector3.ZERO,Vector3.ZERO,Vector3.ZERO,far_hull,20000.0)
-	spot=fish.places[single]
+	fish.forget_block(single);fish.update(0.0,12.0,eye,Vector3.ZERO,Vector3.ZERO,Vector3.ZERO,far_hull,20000.0)
+	spot=fish.place(single)
 	var start: Vector3=Vector3(spot.x,spot.y,spot.z+40.0)
 	fish.last_hull=Vector3.INF;fish.hull_motion=Vector3.ZERO
 	for step in 21:fish.update(.1,12.0+step*.1,eye,Vector3.ZERO,Vector3.ZERO,Vector3.ZERO,start-Vector3(0,0,2.0*step),20000.0)
-	spot=fish.places[single]
+	spot=fish.place(single)
 	expect(Vector3(spot.x,spot.y,spot.z).distance_to(start-Vector3(0,0,40.0))<25.0,"A hull at full speed gains on fleeing fish")
-	var box := AABB(Vector3(-1000,-1000,-1000),Vector3(2000,2000,2000))
-	abyss.fish.obstacles.assign([box])
+	# A station all round the hull (at y -1000), so every fish is inside it.
+	var box := AABB(Vector3(-1000,-2000,-1000),Vector3(2000,2000,2000))
+	abyss.fish.set_obstacles([box])
 	for step in 10:abyss.fish.update(.1,10.0,eye,Vector3.ZERO,Vector3.ZERO,Vector3.ZERO,Vector3(0,-1000,0),20000.0)
 	var hidden := true
-	for place in abyss.fish.places:hidden=hidden and place.w==0.0
+	for slot in abyss.fish.kinds.size():hidden=hidden and abyss.fish.place(slot).w==0.0
 	expect(hidden,"Fish that would swim into a station dissolve")
-	abyss.fish.obstacles.clear();abyss.fish.obstacles_at=-INF
+	expect(abyss.fish.multimesh.visible_instance_count==0,"Fish that are not there are not drawn at all")
+	abyss.fish.set_obstacles([]);abyss.fish.obstacles_at=-INF
 	game.session.docked=true;abyss.set_atmosphere(game.graphics)
 	expect(not abyss.fish.visible,"A docked view has no fish")
 	game.session.docked=false

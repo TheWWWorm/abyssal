@@ -1,5 +1,6 @@
 extends Node3D
 ## Art direction only: light scattering, particulate and rising bubbles.
+const FrameProfile = preload("res://native/presentation/frame_profile.gd")
 const OceanProfile=preload("res://native/presentation/ocean_profile.gd")
 const CabinWindows=preload("res://native/presentation/cabin_windows.gd")
 const OceanOptions=preload("res://native/presentation/ocean_options.gd")
@@ -76,6 +77,14 @@ const OCEAN_LATTICES := {"ocean_veil_phase":[.0019,.0009,.0019],"ocean_veil_fine
 const OCEAN_CELLS := 256.0
 ## region_base per station of region_data, which a blend asks for often.
 var region_cache := {}
+var region_station_seen := -1
+## Where on the chart the region colour and the regional water were last
+## worked out. Both change only over whole chart units, so they are worked out
+## again once the ship has moved a sliver of one (CHART_STEP), not every frame.
+var region_chart := Vector2.INF
+var water_chart := Vector2.INF
+var water_sample := {}
+const CHART_STEP := .002
 ## How gradually, in chart units, the water turns from one station's colour
 ## to the next: the mix runs over about a unit either side of half way, and
 ## neighbouring stations lie about three and a half apart.
@@ -330,6 +339,11 @@ static func create_headlight(x: float) -> SpotLight3D:
 	return lamp
 
 func _process(delta: float) -> void:
+	var since := FrameProfile.begin()
+	ocean_frame(delta)
+	FrameProfile.add("Ocean",since)
+
+func ocean_frame(delta: float) -> void:
 	if not is_instance_valid(camera): return
 	var frozen: bool=view!=null and view.process_mode==Node.PROCESS_MODE_DISABLED
 	var seconds := 0.0 if frozen else maxf(delta,0.0)
@@ -338,7 +352,10 @@ func _process(delta: float) -> void:
 	RenderingServer.global_shader_parameter_set("ocean_visual_time",ambient_clock)
 	CabinWindows.clock=ambient_clock
 	if world!=null and world.region!=null:
+		var part := FrameProfile.begin()
 		update_water_light(world.region.player.depth,seconds)
+		FrameProfile.add("Water light",part)
+		part=FrameProfile.begin()
 		var pose: Transform3D = world.render_pose(world.region.player)
 		var rig: Array=[]
 		if view!=null and is_instance_valid(view.player_model):
@@ -368,6 +385,7 @@ func _process(delta: float) -> void:
 				var clipped: bool=view!=null and view.player_clip_enabled
 				beams[i].material_override.set_shader_parameter("clip_enabled",clipped)
 				if clipped: beams[i].material_override.set_shader_parameter("clip_plane",view.player_clip_plane)
+		FrameProfile.add("Headlights",part)
 	var boosting: bool = world!=null and world.region!=null and not world.session.docked and world.region.player.boost_active and not world.region.cinematic()
 	boost_amount=move_toward(boost_amount,1.0 if boosting else 0.0,seconds*4)
 	particle_material.set_shader_parameter("boost_amount",boost_amount)
@@ -407,7 +425,9 @@ func _process(delta: float) -> void:
 	particle_material.set_shader_parameter("lamp_origin",(lamps[0].global_position+lamps[1].global_position)*.5)
 	particle_material.set_shader_parameter("lamp_forward",-lamps[0].global_basis.z)
 	particle_material.set_shader_parameter("lamps_on",1.0 if headlights_enabled and world!=null and not world.session.docked else 0.0)
+	var particles_since := FrameProfile.begin()
 	update_water_particles(seconds,anchor)
+	FrameProfile.add("Particles",particles_since)
 
 func absolute_eye() -> Array:
 	"""The camera in the open world, in metres, summed as doubles: the region
@@ -534,8 +554,10 @@ func update_fish(eye: Array, seconds: float) -> void:
 	if view!=null and "station_nodes" in view and "neighbors" in view:
 		var roots: Array=view.station_nodes.duplicate()
 		for id in view.neighbors:roots.append(view.neighbors[id].root)
-		fish.refresh_obstacles(roots,ambient_clock)
+		fish.refresh_obstacles(roots,ambient_clock,camera.global_position)
+	var since := FrameProfile.begin()
 	fish.update(seconds,ambient_clock,eye,drift_offset,current,camera.global_position,hull,world.region.player.depth)
+	FrameProfile.add("Small fish",since)
 
 func set_headlights(on: bool) -> void:
 	headlights_enabled=on
@@ -563,16 +585,21 @@ static func shade_beam_in(space: PhysicsDirectSpaceState3D, lamp: SpotLight3D, b
 	var reach: Image=beam.get_meta("occlusion_image");var map: ImageTexture=beam.get_meta("occlusion_map")
 	var frame := lamp.global_transform;var inverse := frame.affine_inverse()
 	var n := OCCLUSION_SIZE
+	# One query for every ray, and the map written whole: the corners outside
+	# the cone keep the open reach the map was filled with.
+	var distances := reach.get_data().to_float32_array()
+	var ray := PhysicsRayQueryParameters3D.new()
+	ray.collision_mask=2|4;ray.hit_back_faces=true;ray.hit_from_inside=true;ray.exclude=exclude;ray.from=frame.origin
 	for row in n:
 		if (row+phase)%2!=0: continue
 		for column in n:
 			var u := ((column+.5)/n*2.0-1.0);var v := ((row+.5)/n*2.0-1.0)
-			if u*u+v*v>1.15: reach.set_pixel(column,row,Color(BEAM_LENGTH+10,0,0)); continue
+			if u*u+v*v>1.15: continue
 			var direction: Vector3=(frame.basis*Vector3(u*BEAM_HALF_TANGENT,v*BEAM_HALF_TANGENT,-1.0)).normalized()
-			var ray := PhysicsRayQueryParameters3D.create(frame.origin,frame.origin+direction*(BEAM_LENGTH+2),2|4)
-			ray.hit_back_faces=true;ray.hit_from_inside=true;ray.exclude=exclude
+			ray.to=frame.origin+direction*(BEAM_LENGTH+2)
 			var hit := space.intersect_ray(ray)
-			reach.set_pixel(column,row,Color(BEAM_LENGTH+10 if hit.is_empty() else -(inverse*hit.position).z,0,0))
+			distances[row*n+column]=BEAM_LENGTH+10 if hit.is_empty() else -(inverse*hit.position).z
+	reach.set_data(n,n,false,Image.FORMAT_RF,distances.to_byte_array())
 	map.update(reach)
 
 func set_headlight_strength(value: float) -> void:
@@ -723,13 +750,15 @@ func update_region(delta: float, immediate: bool) -> void:
 	if world==null or world.session==null:return
 	var data: Dictionary=world.session.data
 	var station: int=world.session.station_id
-	if not is_same(data,region_data):region_data=data;region_cache.clear()
+	if not is_same(data,region_data):region_data=data;region_cache.clear();region_chart=Vector2.INF;water_chart=Vector2.INF
 	region_station=station
 	var chart=null
 	if world.has_method("global_position") and world.get("region")!=null:
 		var point: Array=world.global_position()
 		chart=Vector2(point[0],point[2])/float(world.map_scale())
-	region_target=region_blend(data,chart,station,region_cache)
+	if chart==null or not (chart as Vector2).is_finite() or region_station_seen!=station or (chart as Vector2).distance_to(region_chart)>CHART_STEP*REGION_BLEND:
+		region_target=region_blend(data,chart,station,region_cache)
+		region_chart=chart if chart!=null else Vector2.INF;region_station_seen=station
 	if not region_known:region_color=region_target;region_known=true
 	if immediate:region_color=region_target
 	else:region_color=region_color.lerp(region_target,1.0-exp(-maxf(delta,0.0)*REGION_EASE))
@@ -764,7 +793,10 @@ func update_water_light(depth: float, delta: float, immediate: bool=false) -> vo
 	var water := {"tint":Vector3.ONE,"haze":1.0,"snow":1.0,"current":Vector3.ZERO,"sun":1.0}
 	if enhanced() and atmosphere.regional_water and world!=null:
 		var point: Array=world.global_position()
-		water=OceanProfile.sample(Vector2(point[0],point[2])/world.map_scale(),world.session.data)
+		var chart: Vector2=Vector2(point[0],point[2])/world.map_scale()
+		if water_sample.is_empty() or chart.distance_to(water_chart)>CHART_STEP:
+			water_sample=OceanProfile.sample(chart,world.session.data);water_chart=chart
+		water=water_sample
 	if enhanced() and atmosphere.deep_darkness:
 		# Past the phone's own curve: the ambient keeps falling with the
 		# directional light, and the open water above dims with it.

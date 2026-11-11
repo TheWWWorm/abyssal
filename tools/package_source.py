@@ -6,9 +6,11 @@ from audit_provenance import verify as verify_provenance
 from branding import ARTWORK
 from weapon_audio_assets import AUDIO, verify_audio
 MANIFEST=ROOT/'source-manifest.json'
-ALLOWED={'.gd','.gdshader','.gdshaderinc','.tscn','.godot','.java','.py','.md','.txt','.json','.uid','.js','.css','.toml','.svg','.otf','.import','.patch'}
+ALLOWED={'.gd','.gdshader','.gdshaderinc','.tscn','.godot','.java','.py','.md','.txt','.json','.uid','.js','.css','.toml','.svg','.otf','.import','.patch','.c','.h','.gdextension'}
 # docs/ holds screenshots for the README: pictures, not source, and not archived.
 IGNORED={'.godot','__pycache__','.git','public','docs'}
+# Compiled helpers built from accel/ (accel/build.py): local output, never source.
+BUILT='game/accel/bin/'
 
 def source_files():
     names=json.loads(MANIFEST.read_text())['files']
@@ -27,7 +29,7 @@ def source_files():
         elif path.read_bytes()[:4] in [b'PK\x03\x04',b'\xca\xfe\xba\xbe',b'\x89PNG',b'glTF',b'RIFF',b'OggS']:raise ValueError(f'Binary payload disguised as source: {name}')
         files.append(path)
     expected=set(names)|{'source-manifest.json','SHA256SUMS.json','provenance/source-provenance.json'}
-    actual={p.relative_to(ROOT).as_posix() for p in ROOT.rglob('*') if p.is_file() and not any(x in IGNORED for x in p.relative_to(ROOT).parts) and p.suffix!='.uid'}
+    actual={p.relative_to(ROOT).as_posix() for p in ROOT.rglob('*') if p.is_file() and not any(x in IGNORED for x in p.relative_to(ROOT).parts) and p.suffix!='.uid' and not p.relative_to(ROOT).as_posix().startswith(BUILT)}
     extra=actual-expected
     if extra:raise ValueError('Unreviewed files in engine tree: '+', '.join(sorted(extra)))
     # Generated archive metadata is checked, never treated as distributable input.

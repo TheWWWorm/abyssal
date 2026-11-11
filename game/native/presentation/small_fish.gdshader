@@ -6,7 +6,8 @@ shader_type spatial;
 // to the hull also dart aside on their own. They are lit like any hull, so
 // in the deep they are seen mostly as they cross the headlights, and a fish
 // out of reach, in a block of water without one or about to meet a station,
-// dissolves (presence).
+// dissolves (presence). Reach is measured from the hull, so swinging the
+// camera round it never brings a fish in or out of sight.
 render_mode cull_disabled;
 // One row per slot: the centre measured from the camera and its presence;
 // its velocity in metres a second and its radius; its species, time shift,
@@ -105,7 +106,7 @@ void vertex(){
 	vec3 body=VERTEX*vec3(body_build.y,body_build.x,1.0);
 	body.x+=sin(t*tempo+seed*6.2832-along*4.5)*along*along*.16*(1.0+fright);
 	shape=VERTEX;fin=COLOR.g;species=look.x;variant=extra.y;
-	presence=place.w*(1.0-smoothstep(look.w*.68,look.w,length(centre)));
+	presence=place.w*(1.0-smoothstep(look.w*.68,look.w,length(centre-hull)));
 	VERTEX=centre+frame*(body*size);
 	NORMAL=frame*normalize(NORMAL/vec3(body_build.y,body_build.x,1.0));
 	// A fish that is not there collapses to a point and draws nothing.

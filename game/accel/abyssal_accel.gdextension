@@ -1,0 +1,14 @@
+[configuration]
+
+entry_symbol = "abyssal_accel_init"
+compatibility_minimum = "4.7"
+
+[libraries]
+
+linux.x86_64 = "res://accel/bin/libabyssal_accel.linux.x86_64.so"
+linux.arm64 = "res://accel/bin/libabyssal_accel.linux.arm64.so"
+windows.x86_64 = "res://accel/bin/abyssal_accel.windows.x86_64.dll"
+windows.arm64 = "res://accel/bin/abyssal_accel.windows.arm64.dll"
+macos = "res://accel/bin/libabyssal_accel.macos.dylib"
+android.arm64 = "res://accel/bin/libabyssal_accel.android.arm64.so"
+android.x86_64 = "res://accel/bin/libabyssal_accel.android.x86_64.so"

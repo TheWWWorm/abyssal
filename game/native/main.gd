@@ -208,7 +208,7 @@ func _ready() -> void:
 	add_child(title_dock)
 	add_child(touch_scroll)
 	add_child(fps_counter)
-	fps_counter.set_enabled(fps_counter.wanted(start_config_now()))
+	fps_counter.set_enabled(fps_counter.wanted(start_config_now()),fps_counter.profiling(start_config_now()))
 	add_child(canvas)
 	canvas.add_child(ui)
 	ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -521,12 +521,30 @@ func prepare_title(reuse_content := false) -> void:
 		await get_tree().process_frame
 	await get_tree().process_frame
 	ready_for_preview=true
+	compile_dive()
 	if inspector_open:show_model(initial)
 	finish_content_work();update_old_import()
 	if not reuse_content:
 		await offer_reconstruction()
 		if wants_graphics_probe():start_graphics_probe.call_deferred()
 	if "--gameplay-capture" in OS.get_cmdline_user_args(): launch_game.call_deferred()
+
+## The dive's script and every script it needs take about a second to
+## compile, which used to be spent after the start button was pressed. They
+## compile on a worker thread while the title is up instead; the browser has
+## no worker for it and compiles them at launch, as before.
+const GAMEPLAY_SCRIPT := "res://native/gameplay.gd"
+func compile_dive() -> void:
+	if OS.has_feature("web") or ResourceLoader.has_cached(GAMEPLAY_SCRIPT):return
+	if ResourceLoader.load_threaded_get_status(GAMEPLAY_SCRIPT)==ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+		ResourceLoader.load_threaded_request(GAMEPLAY_SCRIPT)
+
+func gameplay_script() -> GDScript:
+	"""The dive's script, compiled already or compiled now."""
+	if ResourceLoader.load_threaded_get_status(GAMEPLAY_SCRIPT)!=ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+		var compiled=ResourceLoader.load_threaded_get(GAMEPLAY_SCRIPT)
+		if compiled is GDScript:return compiled
+	return load(GAMEPLAY_SCRIPT)
 
 func offer_reconstruction() -> void:
 	# Offered once per imported JAR, including imports already installed when
@@ -1529,7 +1547,7 @@ func apply_setting(section: String, key: String) -> void:
 		["graphics","calibrated_materials"]:
 			title_dock.wanted_materials=bool(config.get_value("graphics","calibrated_materials",false));title_dock.apply_lighting()
 		["view","aspect_ratio"],["view","ui_scale"],["input","touch"]: fit_window();layout_ui()
-		["view","show_fps"]: fps_counter.set_enabled(fps_counter.wanted(config))
+		["view","show_fps"],["view","frame_timings"]: fps_counter.set_enabled(fps_counter.wanted(config),fps_counter.profiling(config))
 		["view","fps_limit"],["view","vsync"]: Display.apply_frame_pacing(config)
 		["view","resolution_height"],["view","render_scale"],["view","msaa"],["view","temporal_aa"],["view","upscaler"],["graphics","shadows"],["graphics","preset"]:
 			title_dock.set_lighting(bool(config.get_value("graphics","modern",true)));apply_render_quality()
@@ -1563,7 +1581,7 @@ func launch_game(resume: bool=false, player_name: String="Pilot", path: String="
 	# and the dive's update_render_resolution would each answer the other's
 	# canvas change, and disagree about the ratio, recursing without end.
 	if get_window().size_changed.is_connected(fit_window):get_window().size_changed.disconnect(fit_window)
-	var gameplay=load("res://native/gameplay.gd").new()
+	var gameplay=gameplay_script().new()
 	gameplay.save_path=save_path;gameplay.load_path=path;gameplay.settings_path=settings_path
 	gameplay.demo_mode=demo
 	gameplay.launch_cover=cover

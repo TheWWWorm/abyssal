@@ -3,7 +3,9 @@ extends Control
 ## segmented style, with the JAR's pixel icons. The cargo hold runs across the
 ## top; along the foot of the screen the shield and hull bars sit either side
 ## of the auto fire, autopilot and hull lamps, and take over from the two
-## gauge rows in the top left.
+## gauge rows in the top left. Both bars empty from their left end, so damage
+## reads as one run from left to right: through the shield, then on into the
+## armour and the hull after the lamps.
 const StationTheme = preload("res://native/presentation/station_theme.gd")
 const CARGO_COLOR := Color("e8c063")
 const FULL_COLOR := Color("f39a5c")
@@ -60,11 +62,13 @@ func icon(name: String, area: Rect2, tint: Color) -> void:
 	var scale := maxf(1.0,roundf(minf(area.size.x/source.x,area.size.y/source.y)))
 	var shown := source*scale
 	draw_texture_rect(texture,Rect2((area.get_center()-shown*.5).round(),shown),false,tint)
-func segments(area: Rect2, amount: float, lit: Color) -> void:
+func segments(area: Rect2, amount: float, lit: Color, from_right := false) -> void:
+	"""A segmented bar lit to amount: from its left end, or, from_right, held
+	against its right end so that it empties from the left."""
 	var pitch := 7.0*unit
 	var count := maxi(1,int((area.size.x+3.0*unit)/pitch))
 	for index in count:
-		var on: bool=(index+.5)/count<=amount
+		var on: bool=((count-1-index if from_right else index)+.5)/count<=amount
 		draw_rect(Rect2(area.position+Vector2(index*pitch,0),Vector2(4.0*unit,area.size.y)),lit if on else UNLIT)
 func tile(area: Rect2, name: String, lit: bool, tint: Color, bright := false) -> void:
 	var edge: Color=tint if lit else Color("2b5566")
@@ -100,11 +104,14 @@ func draw_row() -> void:
 	var lamps := Rect2(Vector2(area.get_center().x-(h*3+gap*2)*.5,area.position.y),Vector2(h*3+gap*2,h))
 	var bar_height := h*.46
 	var bar_top := area.position.y+(h-bar_height)*.5
-	# Shield on the left, after its icon.
+	# Shield on the left, after its icon. The icon stands at the end the bar
+	# empties from, so it dims with the first hit and is dark once the
+	# shield is gone.
 	var side := h*.8*11.0/13.0
-	icon("i_shield",Rect2(Vector2(area.position.x,area.position.y+h*.1),Vector2(side,h*.8)),SHIELD_COLOR if shielded else OFF)
+	var shield_tint: Color=OFF if not shielded or shield<=0.0 else (SHIELD_COLOR if shield>=1.0 else SHIELD_COLOR.lerp(OFF,.55))
+	icon("i_shield",Rect2(Vector2(area.position.x,area.position.y+h*.1),Vector2(side,h*.8)),shield_tint)
 	var start := area.position.x+side+8.0*unit
-	segments(Rect2(Vector2(start,bar_top),Vector2(lamps.position.x-14.0*unit-start,bar_height)),shield,SHIELD_COLOR)
+	segments(Rect2(Vector2(start,bar_top),Vector2(lamps.position.x-14.0*unit-start,bar_height)),shield,SHIELD_COLOR,true)
 	# The lamps: auto fire, autopilot, then the hull, which leads its bar.
 	tile(Rect2(lamps.position,Vector2(h,h)),"i_autofire",auto_fire>0,palette.value if auto_fire==2 else palette.accent,auto_fire==2)
 	tile(Rect2(lamps.position+Vector2(h+gap,0),Vector2(h,h)),"i_autopilot",autopilot,palette.accent)
@@ -115,7 +122,7 @@ func draw_row() -> void:
 	var showing: bool=not low or Time.get_ticks_msec()%800<500
 	tile(Rect2(lamps.position+Vector2((h+gap)*2,0),Vector2(h,h)),"i_hull",showing,tint,low)
 	var right := lamps.end.x+14.0*unit
-	segments(Rect2(Vector2(right,bar_top),Vector2(area.end.x-right,bar_height)),plating,bar_tint)
+	segments(Rect2(Vector2(right,bar_top),Vector2(area.end.x-right,bar_height)),plating,bar_tint,true)
 	# bd: a damaged hull's percentage stays on screen, here over the lamp.
 	var percent := roundi(hull*100.0)
 	if percent<100:

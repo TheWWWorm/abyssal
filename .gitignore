@@ -39,6 +39,8 @@ reference/
 captures/
 build/
 .local/
+# Compiled helpers are built per platform by accel/build.py.
+game/accel/bin/
 # The exported Web build is committed for static hosting.
 !public/**
 # The per-file source review is kept with the working tree, never published.

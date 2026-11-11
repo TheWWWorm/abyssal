@@ -1,4 +1,5 @@
 extends Node3D
+const FrameProfile = preload("res://native/presentation/frame_profile.gd")
 const EngineLanguage = preload("res://native/presentation/engine_language.gd")
 const Headlights = preload("res://native/presentation/headlight_options.gd")
 const SpecialActor = preload("res://native/simulation/special_actor.gd")
@@ -181,6 +182,7 @@ func set_atmosphere(choices: Dictionary) -> void:
 			var tint: Color=preload("res://native/presentation/headlight_rig.gd").display_tint(entry.tint,blue)
 			entry.lamp.light_color=tint;entry.beam.material_override.set_shader_parameter("tint",tint)
 	combat.set_aftermath(bool(choices.get("explosion_aftermath",true)))
+	combat.set_engine_trails(bool(choices.get("engine_trails",true)))
 
 func refresh_atmosphere(parent: Node) -> void:
 	for child in parent.get_children():
@@ -361,6 +363,11 @@ static func gate_idle_transform(rest: Transform3D, units: float) -> Transform3D:
 	return Transform3D(rest.basis*Basis(Vector3.FORWARD,units*TAU/4096.0),rest.origin)
 
 func _process(delta: float) -> void:
+	var since := FrameProfile.begin()
+	view_frame(delta)
+	FrameProfile.add("World view",since)
+
+func view_frame(delta: float) -> void:
 	if rebuilding:return
 	if oven!=null:
 		oven_frames-=1

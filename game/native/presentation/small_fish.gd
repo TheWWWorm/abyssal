@@ -1,58 +1,84 @@
 extends MultiMeshInstance3D
 ## Small fish: schools, loose groups and single fish swimming through the
-## open water round the camera, each fleeing as the hull comes near. Art
+## open water round the submarine, each fleeing as the hull comes near. Art
 ## direction only, in one draw (small_fish.gdshader); they are not actors,
 ## cannot be caught and never touch the simulation or its random numbers.
 ##
-## Each slot keeps a home in a block of water that repeats round the camera,
-## as the distant plankton does, and wanders slowly about it. The blocks are
-## anchored in the open world: fish stay put in the water while the hull
-## passes, and the next block over may hold other fish or none. Which block
-## it is also picks the fish's kind, size and markings. A block changes only
-## beyond the distance its fish fade out at.
+## Each slot keeps a home in a block of water that repeats round the hull,
+## as the distant plankton does round the camera, and wanders slowly about
+## it. The blocks are anchored in the open world: fish stay put in the water
+## while the hull passes, and turning the camera never brings one in or out
+## of being. A block changes only beyond the distance its fish fade out at.
+##
+## Which fish a block holds follows fishing grounds: a smooth field across
+## the open world, some hundreds of metres to a feature, that makes some
+## stretches of water rich and others nearly empty, and gives each ground a
+## species of its own for most of its schools. The same water always holds
+## the same fish, and they thin out or gather gradually along a route
+## instead of coming and going at random.
+##
+## Only the slots that can be seen are drawn: the instances of the others are
+## left out of the batch, so empty water costs the GPU nothing. Phones and
+## browsers keep fewer, smaller schools. Each frame's swimming and fleeing is
+## worked out by Accel.fish_update, compiled where the platform has it.
 
 enum {SCHOOL,GROUP,SINGLE}
 ## Slots of each kind: schools of tiny to small fish, loose groups whose
-## fish swim each their own way, and single fish (at most 128 in all).
-const KIND_SLOTS := [48,32,48]
-## Small fish are seen only close by, so the smaller kinds repeat in smaller,
-## denser blocks of water and fade out sooner (REACH, in metres).
-const PERIODS := [Vector3(200.0,60.0,200.0),Vector3(120.0,40.0,120.0),Vector3(60.0,30.0,60.0)]
+## fish swim each their own way, and single fish (at most 128 in all), with
+## the smallest and largest school; the second set is for handheld devices.
+const KIND_SLOTS := [[40,28,40],[24,16,24]]
+const SCHOOL_SIZES := [Vector2i(8,36),Vector2i(6,20)]
+## Small fish are seen only close by, so the smaller kinds repeat in smaller
+## blocks of water and fade out sooner (REACH, in metres from the hull). The
+## blocks are wide enough that even a single fish fades in some way off.
+const PERIODS := [Vector3(220.0,64.0,220.0),Vector3(140.0,48.0,140.0),Vector3(100.0,40.0,100.0)]
 const WANDERS := [Vector3(18.0,3.0,18.0),Vector3(10.0,2.5,10.0),Vector3(5.0,2.0,5.0)]
-const REACH := [72.0,46.0,24.0]
+const REACH := [76.0,50.0,36.0]
 ## Species (small_fish.gdshader): 0 sardine, 1 bream, 2 needlefish,
 ## 3 grouper, 4 bannerfish, 5 redfish, 6 neon, 7 lanternfish. Each kind
 ## draws from its own list; redfish and lanternfish grow commoner deeper.
 const SPECIES := [[0,0,0,1,1,6,6,2],[1,1,2,4,4,6,3,0],[2,3,3,4,4,1,0,6]]
 const DEEP_SPECIES := [[5,7,7],[5,5,7],[5,5,3]]
-## Station modules the fish keep clear of, refreshed this often in seconds.
+## Fishing grounds: the size of a ground in metres, the share of a ground's
+## slots of each kind that take its own species, and the fewest fish a
+## barren stretch keeps.
+const GROUND := 480.0
+const LOCAL_SPECIES := .7
+const BARREN := .15
+## Station modules the fish keep clear of, refreshed this often in seconds,
+## and only those this near the camera.
 const OBSTACLE_REFRESH := .5
 const OBSTACLE_MARGIN := 4.0
+const OBSTACLE_RANGE := 140.0
+## Floats per instance in the MultiMesh buffer: a 3x4 transform, then the
+## custom data.
+const STRIDE := 16
+const Accel = preload("res://native/accel.gd")
 
 var material := ShaderMaterial.new()
 var data := Image.create_empty(4,128,false,Image.FORMAT_RGBAF)
 var data_texture := ImageTexture.create_from_image(data)
 var kinds := PackedInt32Array()
 var counts := PackedInt32Array()
-var homes: Array[Vector3] = []
-var rates: Array[Vector3] = []
-var phases: Array[Vector3] = []
-var radii := PackedFloat32Array()
-## How fast each slot's fish dash away, in metres a second.
-var dashes := PackedFloat32Array()
-var blocked := PackedFloat32Array()
-var alarms := PackedFloat32Array()
-var offsets: Array[Vector3] = []
-var flights: Array[Vector3] = []
-var blocks: Array[Vector3] = []
-## Each slot's centre round the camera and its presence, as last drawn.
-var places := PackedVector4Array()
+## Every slot's numbers in one array, as Accel.fish_update reads and returns
+## them (layout at Accel.FISH_SLOT): how its fish swim and flee, which block
+## it is in and where it was last drawn.
+var state := PackedFloat64Array()
+## The tables below, as Accel.fish_update reads them.
+var tables := PackedFloat64Array()
+## Each slot's instances, ready to copy into the batch.
+var chunks: Array[PackedFloat32Array] = []
 var obstacles: Array[AABB] = []
+## The same boxes as their corners, as Accel.fish_update reads them.
+var obstacle_corners := PackedFloat64Array()
 var obstacles_at := -INF
+## Each station root's module boxes, kept while the root stays where it is.
+var root_boxes := {}
 var last_hull := Vector3.INF
 var hull_motion := Vector3.ZERO
 
 func _init() -> void:
+	var handheld := OS.has_feature("mobile") or OS.has_feature("web")
 	name="SmallFish"
 	top_level=true;visible=false
 	cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -60,38 +86,51 @@ func _init() -> void:
 	material.set_shader_parameter("school_data",data_texture)
 	var body := fish_mesh();body.surface_set_material(0,material)
 	var rng := RandomNumberGenerator.new();rng.seed=731149
-	var fish: Array[Color] = []
-	for kind in KIND_SLOTS.size():
-		for i in KIND_SLOTS[kind]:
+	var slots: Array=KIND_SLOTS[1 if handheld else 0]
+	var sizes: Vector2i=SCHOOL_SIZES[1 if handheld else 0]
+	var total := 0
+	for kind in slots.size():
+		for i in slots[kind]:
 			var slot := kinds.size()
 			var count := 1;var length := rng.randf_range(.15,.7);var spread := 0.0
 			if kind==SCHOOL:
-				count=rng.randi_range(8,40)
+				count=rng.randi_range(sizes.x,sizes.y)
 				# Bigger schools are of smaller fish.
-				length=lerpf(.4,.14,(count-8)/32.0)*rng.randf_range(.85,1.15);spread=.15
+				length=lerpf(.4,.14,float(count-sizes.x)/(sizes.y-sizes.x))*rng.randf_range(.85,1.15);spread=.15
 			elif kind==GROUP:
 				count=rng.randi_range(3,7);length=rng.randf_range(.25,.6);spread=.3
 			kinds.append(kind);counts.append(count)
-			homes.append(Vector3(rng.randf(),rng.randf(),rng.randf())*PERIODS[kind])
-			rates.append(Vector3(rng.randf_range(.035,.065),rng.randf_range(.05,.09),rng.randf_range(.035,.065))*(.7 if kind==SINGLE else 1.0))
-			phases.append(Vector3(rng.randf(),rng.randf(),rng.randf())*TAU)
-			radii.append((.9+.55*sqrt(count))*length*2.0 if kind==SCHOOL else (rng.randf_range(4.0,9.0) if kind==GROUP else 0.0))
+			var home: Vector3=Vector3(rng.randf(),rng.randf(),rng.randf())*PERIODS[kind]
+			var rate: Vector3=Vector3(rng.randf_range(.035,.065),rng.randf_range(.05,.09),rng.randf_range(.035,.065))*(.7 if kind==SINGLE else 1.0)
+			var phase: Vector3=Vector3(rng.randf(),rng.randf(),rng.randf())*TAU
+			var radius: float=(.9+.55*sqrt(count))*length*2.0 if kind==SCHOOL else (rng.randf_range(4.0,9.0) if kind==GROUP else 0.0)
 			# Small fish dart slower than large ones, never as fast as a hull.
-			dashes.append(clampf(3.0+10.0*length,3.5,9.0)*rng.randf_range(.85,1.15))
-			blocked.append(0.0);alarms.append(0.0)
-			offsets.append(Vector3.ZERO);flights.append(Vector3.ZERO);blocks.append(Vector3.INF)
+			var dash: float=clampf(3.0+10.0*length,3.5,9.0)*rng.randf_range(.85,1.15)
+			var numbers := PackedFloat64Array([kind,count,home.x,home.y,home.z,rate.x,rate.y,rate.z,phase.x,phase.y,phase.z,radius,dash])
+			numbers.resize(Accel.FISH_SLOT)
+			for axis in 3:numbers[21+axis]=Accel.FISH_UNKNOWN
+			state.append_array(numbers)
+			var chunk := PackedFloat32Array()
 			for f in count:
-				# Slot, seed, length in metres and whether it swims its own way.
-				fish.append(Color(slot,rng.randf(),length*rng.randf_range(1.0-spread,1.0+spread),0.0 if kind==SCHOOL else 1.0))
+				# An identity transform, then the slot, seed, length in metres
+				# and whether the fish swims its own way.
+				chunk.append_array(PackedFloat32Array([1,0,0,0,0,1,0,0,0,0,1,0,slot,rng.randf(),length*rng.randf_range(1.0-spread,1.0+spread),0.0 if kind==SCHOOL else 1.0]))
+			chunks.append(chunk);total+=count
+	for period: Vector3 in PERIODS:tables.append_array(PackedFloat64Array([period.x,period.y,period.z]))
+	for wander: Vector3 in WANDERS:tables.append_array(PackedFloat64Array([wander.x,wander.y,wander.z]))
+	for reach: float in REACH:tables.append(reach)
+	for list: Array in SPECIES:
+		for species: int in list:tables.append(species)
+	for list: Array in DEEP_SPECIES:
+		for species: int in list:tables.append(species)
+	tables.append_array(PackedFloat64Array([GROUND,LOCAL_SPECIES,BARREN]))
 	var school := MultiMesh.new()
 	school.transform_format=MultiMesh.TRANSFORM_3D;school.use_custom_data=true;school.mesh=body
-	school.instance_count=fish.size()
-	for index in fish.size():
-		school.set_instance_transform(index,Transform3D.IDENTITY)
-		school.set_instance_custom_data(index,fish[index])
+	school.instance_count=total
 	multimesh=school
-	# The vertex shader places every fish within reach of the camera.
-	custom_aabb=AABB(-Vector3(100,100,100),Vector3(200,200,200))
+	redraw()
+	# The vertex shader places every fish within reach of the hull.
+	custom_aabb=AABB(-Vector3(140,140,140),Vector3(280,280,280))
 
 static func fish_mesh() -> ArrayMesh:
 	"""A one-metre fish along +z, snout forward: a laterally flattened body,
@@ -99,7 +138,7 @@ static func fish_mesh() -> ArrayMesh:
 	tail's tip (1), which the shader bends; COLOR.g marks the fins."""
 	var stations := [0.0,.06,.16,.3,.45,.6,.72,.78]
 	var heights := [0.0,.07,.11,.125,.115,.085,.05,.03]
-	var sides := 10
+	var sides := 8
 	var points := PackedVector3Array();var normals := PackedVector3Array();var colors := PackedColorArray();var faces := PackedInt32Array()
 	for ring in stations.size():
 		var z: float=.5-stations[ring]
@@ -132,25 +171,71 @@ static func fish_mesh() -> ArrayMesh:
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
 	return mesh
 
-static func block_hash(block: Vector3, slot: int, salt: float) -> float:
-	return fposmod(sin(block.dot(Vector3(127.1,311.7,74.7))+slot*19.19+salt)*43758.5453,1.0)
+static func richness(x: float, z: float) -> float:
+	"""How full of fish the open water is at (x, z) in metres, from BARREN to
+	1: smooth value noise over GROUND-sized cells, so neighbouring blocks
+	hold much the same and a route passes from rich water to poor gradually."""
+	return Accel.richness(x,z,GROUND,BARREN)
 
-func refresh_obstacles(roots: Array, clock: float) -> void:
+## A slot as last drawn: its centre round the camera and its presence.
+func place(slot: int) -> Vector4:
+	var s := slot*Accel.FISH_SLOT
+	return Vector4(state[s+26],state[s+27],state[s+28],state[s+29])
+## Whether the slot's block holds fish, and whether its fish are drawn.
+func holds_fish(slot: int) -> bool:return state[slot*Accel.FISH_SLOT+24]==1.0
+func is_drawn(slot: int) -> bool:return state[slot*Accel.FISH_SLOT+25]==1.0
+func flight_offset(slot: int) -> Vector3:
+	var s := slot*Accel.FISH_SLOT
+	return Vector3(state[s+15],state[s+16],state[s+17])
+func drawn_slots() -> PackedByteArray:
+	var result := PackedByteArray()
+	for slot in kinds.size():result.append(1 if is_drawn(slot) else 0)
+	return result
+func forget_block(slot: int) -> void:
+	"""The slot is placed afresh on the next update, as on entering a block."""
+	state[slot*Accel.FISH_SLOT+21]=Accel.FISH_UNKNOWN
+
+func set_obstacles(boxes: Array) -> void:
+	obstacles.assign(boxes);obstacle_corners.clear()
+	for box: AABB in obstacles:obstacle_corners.append_array(PackedFloat64Array([box.position.x,box.position.y,box.position.z,box.end.x,box.end.y,box.end.z]))
+
+func refresh_obstacles(roots: Array, clock: float, near := Vector3.INF) -> void:
 	"""The station modules close enough to matter, as world boxes."""
 	if absf(clock-obstacles_at)<OBSTACLE_REFRESH:return
-	obstacles_at=clock;obstacles.clear()
+	obstacles_at=clock
+	var near_boxes: Array[AABB]=[]
+	var seen := {}
 	for root in roots:
-		if root is Node3D and is_instance_valid(root):collect_boxes(root)
+		if not (root is Node3D and is_instance_valid(root)):continue
+		var id: int=root.get_instance_id();seen[id]=true
+		var kept: Array=root_boxes.get(id,[])
+		# A station stands still; walk its modules again only if it moves.
+		if kept.is_empty() or kept[0]!=root.global_transform:
+			var boxes: Array[AABB]=[]
+			collect_boxes(root,boxes)
+			kept=[root.global_transform,boxes];root_boxes[id]=kept
+		for box: AABB in kept[1]:
+			if not near.is_finite() or box.grow(OBSTACLE_RANGE).has_point(near):near_boxes.append(box)
+	for id in root_boxes.keys():
+		if not seen.has(id):root_boxes.erase(id)
+	set_obstacles(near_boxes)
 
-func collect_boxes(node: Node) -> void:
+func collect_boxes(node: Node, boxes: Array[AABB]) -> void:
 	if node is MeshInstance3D and node.is_visible_in_tree():
 		var box: AABB=node.global_transform*node.get_aabb()
-		obstacles.append(box.grow(OBSTACLE_MARGIN))
-	for child in node.get_children():collect_boxes(child)
+		boxes.append(box.grow(OBSTACLE_MARGIN))
+	for child in node.get_children():collect_boxes(child,boxes)
 
-static func touches(box: AABB, centre: Vector3, radius: float) -> bool:
-	var nearest := centre.clamp(box.position,box.end)
-	return nearest.distance_squared_to(centre)<radius*radius
+func redraw() -> void:
+	"""The batch holds the drawn slots' fish, first to last; the rest of it
+	stays empty and is not drawn."""
+	var buffer := PackedFloat32Array()
+	var count := 0
+	for slot in kinds.size():
+		if is_drawn(slot):buffer.append_array(chunks[slot]);count+=counts[slot]
+	buffer.resize(multimesh.instance_count*STRIDE)
+	multimesh.buffer=buffer
+	multimesh.visible_instance_count=count
 
 func update(seconds: float, clock: float, eye: Array, drift: Vector3, current: Vector3, camera_position: Vector3, hull: Vector3, depth: float) -> void:
 	"""eye is the camera in the open world as doubles (abyss.absolute_eye)."""
@@ -162,68 +247,22 @@ func update(seconds: float, clock: float, eye: Array, drift: Vector3, current: V
 		hull_motion=hull_motion.lerp(moved,1.0-exp(-seconds*6.0))
 		last_hull=hull
 	var near_hull := hull-camera_position
+	# The hull in the open world: the blocks repeat round it, not round the
+	# camera, so a camera swinging round the hull shows the same fish.
+	var anchor := [float(eye[0])+near_hull.x,float(eye[1])+near_hull.y,float(eye[2])+near_hull.z]
 	var pace := hull_motion.length()
 	var path := hull_motion/pace if pace>.5 else Vector3.ZERO
 	# Fewer fish in the deep, and more of them red or dark.
 	var deep := clampf((depth-15000.0)/15000.0,0.0,1.0)
-	var density := lerpf(.9,.6,deep)
-	places.resize(kinds.size())
-	var rows := PackedFloat32Array();rows.resize(data.get_width()*data.get_height()*4)
-	for slot in kinds.size():
-		var kind: int=kinds[slot]
-		var period: Vector3=PERIODS[kind]
-		# The home's offset from the eye, in doubles, then reduced to the
-		# block round the camera; which block it is picks the fish.
-		var home: Vector3=homes[slot]+drift
-		var reach := Vector3.ZERO;var block := Vector3.ZERO
-		for axis in 3:
-			var offset: float=float(home[axis])-float(eye[axis])+period[axis]*.5
-			block[axis]=floorf(offset/period[axis])
-			reach[axis]=fposmod(offset,period[axis])-period[axis]*.5
-		if block!=blocks[slot]:
-			blocks[slot]=block;offsets[slot]=Vector3.ZERO;flights[slot]=Vector3.ZERO;alarms[slot]=0.0
-		var shift := block_hash(block,slot,3.1)*TAU
-		var angle: Vector3=rates[slot]*clock+phases[slot]+Vector3.ONE*shift
-		var wander: Vector3=WANDERS[kind]
-		var centre: Vector3=reach+wander*Vector3(sin(angle.x),sin(angle.y),sin(angle.z))+offsets[slot]
-		var velocity: Vector3=wander*rates[slot]*Vector3(cos(angle.x),cos(angle.y),cos(angle.z))+current
-		# Fish that sense the hull coming, sooner the faster it is, turn and
-		# swim away from it, off its path rather than racing ahead of it,
-		# then calm down and drift home.
-		var from_hull: Vector3=centre-near_hull
-		var apart := from_hull.length()
-		if apart<8.0+minf(pace*.6,18.0)+radii[slot]:alarms[slot]=1.0
-		else:alarms[slot]=move_toward(alarms[slot],0.0,seconds/3.0)
-		var dash := Vector3.ZERO
-		if alarms[slot]>0.0 and apart>.001:
-			var away: Vector3=from_hull/apart
-			var ahead_of := maxf(away.dot(path),0.0)
-			var aside := Vector3.UP.cross(path)*(1.0 if block_hash(block,slot,19.1)<.5 else -1.0)
-			away+=aside*ahead_of*.8-path*ahead_of*.6
-			away.y*=.5
-			dash=away.normalized()*dashes[slot]*alarms[slot]
-		flights[slot]=flights[slot].lerp(dash,1.0-exp(-seconds*4.0))
-		var settle: Vector3=Vector3.ZERO if alarms[slot]>0.0 else -offsets[slot].limit_length(.4)
-		offsets[slot]=(offsets[slot]+(flights[slot]+settle)*seconds).limit_length(period.x*.2)
-		velocity+=flights[slot]+settle
-		var clear := true
-		for box in obstacles:
-			if touches(box,camera_position+centre,radii[slot]+1.0):clear=false;break
-		blocked[slot]=move_toward(blocked[slot],0.0 if clear else 1.0,seconds/.8)
-		# Fade out before the block wraps to the other side of the camera.
-		var edge := 1.0-smoothstep(.36,.47,maxf(absf(reach.x)/period.x,absf(reach.z)/period.z))
-		edge*=1.0-smoothstep(.33,.47,absf(reach.y)/period.y)
-		var present := block_hash(block,slot,7.7)<density
-		var presence := (1.0-blocked[slot])*edge if present else 0.0
-		var pick := block_hash(block,slot,11.3)
-		var species: int=DEEP_SPECIES[kind][int(pick*97.0)%3] if pick<.1+.4*deep else SPECIES[kind][int(block_hash(block,slot,5.9)*8.0)%8]
-		var size := lerpf(.6,1.6,block_hash(block,slot,13.7)) if kind==SINGLE else lerpf(.75,1.35,block_hash(block,slot,13.7))
-		places[slot]=Vector4(centre.x,centre.y,centre.z,presence)
-		var at := slot*16
-		for value in [centre.x,centre.y,centre.z,presence,velocity.x,velocity.y,velocity.z,radii[slot],
-				species,shift*7.0,alarms[slot],REACH[kind],size,block_hash(block,slot,17.3),0.0,0.0]:
-			rows[at]=value;at+=1
-	data.set_data(data.get_width(),data.get_height(),false,Image.FORMAT_RGBAF,rows.to_byte_array())
+	var density := lerpf(1.0,.7,deep)
+	var params := PackedFloat64Array([seconds,clock,anchor[0],anchor[1],anchor[2],drift.x,drift.y,drift.z,current.x,current.y,current.z,
+		near_hull.x,near_hull.y,near_hull.z,pace,path.x,path.y,path.z,deep,density,camera_position.x,camera_position.y,camera_position.z,kinds.size()])
+	params.append_array(tables)
+	params.append(obstacles.size());params.append_array(obstacle_corners)
+	var result: Array=Accel.fish_update(state,params)
+	state=result[0]
+	if result[2][0]>0.0:redraw()
+	data.set_data(data.get_width(),data.get_height(),false,Image.FORMAT_RGBAF,result[1].to_byte_array())
 	data_texture.update(data)
 	material.set_shader_parameter("hull",near_hull)
 	material.set_shader_parameter("hull_motion",hull_motion)

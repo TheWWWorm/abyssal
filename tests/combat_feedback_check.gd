@@ -192,13 +192,13 @@ func check_ribbon(view) -> void:
 	for pair in [[0,6754],[3,-1],[7,6761],[11,6765],[14,16],[42,6766]]:
 		camera.position=Vector3(0,0,20);camera.look_at(Vector3.ZERO)
 		for age in [0.0,.2,.6]:
-			effect.burst_count=0;effect.ribbon_count=0;effect.bubble_count=0;effect.impact_count=0
+			effect.burst_count=0;effect.ribbon_count=0;effect.bubble_requests.clear();effect.impact_count=0
 			for form in effect.impact_forms:form.hide()
 			effect.effect_bounds.clear()
 			effect.impact({"position":[0,0,0],"direction":[0,0,-4096],"equipment":pair[0],"model":pair[1],"damage":30,"beam":pair[0]==3,"homing":pair[0]==14},age)
 			effect.bursts.multimesh.visible_instance_count=effect.burst_count
 			effect.ribbons.multimesh.visible_instance_count=effect.ribbon_count
-			effect.bubbles.multimesh.visible_instance_count=effect.bubble_count;effect.refresh_bounds()
+			effect.show_bubbles();effect.refresh_bounds()
 			expect(await frame_energy(viewport)>.001,"Weapon %d has visible impact feedback at age %.1f"%[pair[0],age])
 			expect(white_pixels(viewport)==0,"Weapon %d retains a coloured impact without a white flash"%pair[0])
 	effect.bursts.multimesh.visible_instance_count=0;effect.ribbons.multimesh.visible_instance_count=0;effect.bubbles.multimesh.visible_instance_count=0

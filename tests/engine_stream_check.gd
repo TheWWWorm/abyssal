@@ -821,12 +821,12 @@ func run():
   if id!=destination:retained[id]={"node":view.neighbors[id].root,"global":view.neighbors[id].root.position+app.world.geography.anchor,"age":view.neighbors[id].age}
  var old_player=view.player_model
  app.session.docked=false;view.combat.update(app.world.region,120)
- var wake_count: int=view.combat.player_wake.size()
+ var wake_count: int=view.combat.wake_count()
  app.world.enter_region(destination);view.rebuild()
  expect(view.station_nodes[0]==incoming,"Incoming station promotes existing meshes")
  expect(view.neighbors[old_station].root.get_child(0)==old_main,"Departing station retains existing meshes")
  expect(view.neighbors[old_station].root.get_children().filter(func(part):return part is Model and int(part.record.id)==15).size()==(2 if load("res://native/simulation/region.gd").split_gates else 1),"The gates just crossed remain visible with the departing station")
- expect(view.player_model==old_player and view.combat.player_wake.size()==wake_count,"Region entry preserves player mesh and wake")
+ expect(view.player_model==old_player and view.combat.wake_count()==wake_count,"Region entry preserves player mesh and wake")
  for id in retained:
   expect(view.neighbors[id].root==retained[id].node and view.neighbors[id].age==retained[id].age,"Neighbor retains its mesh and fade state")
   expect((view.neighbors[id].root.position+app.world.geography.anchor).distance_to(retained[id].global)<.02,"Neighbor preserves world position after rebasing")
