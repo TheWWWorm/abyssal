@@ -23,6 +23,8 @@ Godot, the JDK, Python and FFmpeg are external execution/development tools. Thei
 
 `engine/godot-4.7/station-rendering.patch` modifies Godot's rendering code. The Godot source context in the patch retains Godot's MIT license and attribution; a custom runtime remains subject to the same Godot license inventory as an official export. The patch includes no game assets or converted content.
 
+`accel/include/gdextension_interface.h` is Godot 4.7's GDExtension interface header, unchanged, under Godot's MIT license (Copyright (c) 2014-present Godot Engine contributors; Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur). The compiled helpers built from `accel/abyssal_accel.c` against it contain no other third-party code.
+
 ## Original game content
 
 DEEP and the supplied JAR, game code, text, models, textures, animation and audio are not licensed by this project. They remain the property of their respective rights holders. No game content is included in the source-only package.

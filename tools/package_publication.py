@@ -119,7 +119,7 @@ def pck_entries(data, source_names):
             source = source[:-7]
         if source.endswith('.gdc'):
             source = source[:-1]
-        generated = name in {'project.binary', '.godot/global_script_class_cache.cfg', '.godot/uid_cache.bin'}
+        generated = name in {'project.binary', '.godot/global_script_class_cache.cfg', '.godot/uid_cache.bin', '.godot/extension_list.cfg'}
         scene = re.fullmatch(r'\.godot/exported/\d+/export-[a-f0-9]+-native_main\.scn', name)
         icon = reviewed_icon(name, source_names) or supplied_artwork(name)
         if not generated and not scene and not icon and not audio and 'game/' + source not in source_names:
@@ -197,7 +197,7 @@ def inspect_apk(path, source_names):
             safe_name(resource, allow_audio=audio)
             source = resource[:-7] if resource.endswith('.import') else resource[:-6] if resource.endswith('.remap') else resource
             if source.endswith('.gdc'): source=source[:-1]
-            generated = resource in {'_cl_', 'assets.sparsepck', 'dexopt/baseline.prof', 'dexopt/baseline.profm', 'project.binary', '.godot/global_script_class_cache.cfg', '.godot/uid_cache.bin'}
+            generated = resource in {'_cl_', 'assets.sparsepck', 'dexopt/baseline.prof', 'dexopt/baseline.profm', 'project.binary', '.godot/global_script_class_cache.cfg', '.godot/uid_cache.bin', '.godot/extension_list.cfg'}
             scene = re.fullmatch(r'\.godot/exported/\d+/export-[a-f0-9]+-native_main\.scn', resource)
             icon = reviewed_icon(resource, source_names)
             if not generated and not scene and not icon and not audio and 'game/'+source not in source_names:
