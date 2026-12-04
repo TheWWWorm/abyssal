@@ -3069,8 +3069,18 @@ func chart_card_input(event: InputEvent) -> bool:
 	Enter opens its range list, and B goes back to the stations."""
 	if event is InputEventJoypadMotion:return true
 	if is_instance_valid(chart_habitat_picker) and chart_habitat_picker.get_popup().visible:
+		var popup:=chart_habitat_picker.get_popup()
 		if event.is_action_pressed("ui_cancel"):
-			chart_habitat_picker.get_popup().hide();return true
+			popup.hide();return true
+		# Drive the range list ourselves rather than relying on PopupMenu's
+		# stock navigation, which neither wraps nor always scrolls the row.
+		var step: int=-1 if event.is_action_pressed("ui_up",true) else (1 if event.is_action_pressed("ui_down",true) else 0)
+		if step!=0:
+			var count:=popup.item_count
+			var focused:=popup.get_focused_item()
+			if focused<0:focused=0 if step<0 else -1
+			var next:=posmod(focused+step,count)
+			popup.set_focused_item(next);popup.scroll_to_item(next);return true
 		return false
 	if event.is_action_pressed("ui_cancel"):
 		map_slice.grab_focus();return true
