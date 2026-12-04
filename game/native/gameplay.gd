@@ -177,6 +177,19 @@ var lines: Array = []
 var line_index := 0
 var dialogue_cue := "message"
 var dialogue_done: Callable
+## The open transmission's text. A line longer than its box scrolls inside it;
+## a controller reads the rest with the D-pad / arrows, the left stick or the
+## right stick.
+var dialogue_body: RichTextLabel
+## The sticks' last readings, and the repeat clock for a held direction.
+var dialogue_stick := 0.0
+var dialogue_stick_left := 0.0
+var dialogue_hold_direction := 0
+var dialogue_hold_time := 0.0
+const DIALOGUE_STICK_DEADZONE := .18
+const DIALOGUE_STICK_SPEED := 650.0
+const DIALOGUE_HOLD_DELAY := .32
+const DIALOGUE_HOLD_REPEAT := .09
 const SettingsMenu = preload("res://native/presentation/settings_menu.gd")
 const FocusMap = preload("res://native/presentation/focus_map.gd")
 var key_bindings: Dictionary = SettingsMenu.DEFAULT_KEYS.duplicate()
@@ -815,6 +828,7 @@ func close_page() -> void:
 	dive_audio.set_context("",session!=null and session.docked)
 	view.gate_preview=false;Map.preview_mission=null
 	touch_scroll.scroll=null;touch_scroll.gesture_control=null;touch_scroll.release()
+	dialogue_body=null;dialogue_stick=0.0;dialogue_stick_left=0.0;dialogue_hold_direction=0;dialogue_hold_time=0.0
 	page=""; overlay.hide();get_viewport().gui_release_focus();
 	if is_instance_valid(settings_panel): settings_panel.hide()
 	# A notice given while the menu was up sat beside the menu; with the menu
@@ -992,6 +1006,7 @@ func flight_frame(delta: float) -> void:
 	fullscreen_button.place(page=="pause")
 	dive_audio.set_context(page,session.docked)
 	advance_transit_view(delta)
+	if page=="dialogue":dialogue_scroll_frame(delta)
 	var departure_shot: bool=page=="departure" or view.transit_progress>=0 or view.departure_progress>=0
 	if world.region!=null:
 		world.region.pressure_hold=departure_shot
@@ -1373,11 +1388,13 @@ func controller_connection(device: int, connected: bool) -> void:
 	if not connected and is_instance_valid(map_widget):map_widget.release_cursor_device(device)
 	if not connected and controller.device==device:
 		controller.reset();controller.device=-1
+		dialogue_stick=0.0;dialogue_stick_left=0.0
 		if session!=null and page.is_empty():show_pause()
 func _notification(what: int) -> void:
 	if what in [NOTIFICATION_APPLICATION_FOCUS_OUT,NOTIFICATION_APPLICATION_PAUSED]:
 		demo_weapon_bar.release_contacts()
 		controller.reset();touch.reset();touch.release_contacts();mouse_steer=Vector2.ZERO
+		dialogue_stick=0.0;dialogue_stick_left=0.0
 		if session!=null and page.is_empty():show_pause()
 	if what==NOTIFICATION_WM_GO_BACK_REQUEST and session!=null and not preload("res://native/presentation/reconstruction_dialog.gd").is_open():touch_action("menu")
 func cinematic_skip_requested(event: InputEvent) -> bool:
@@ -1411,6 +1428,9 @@ func _input(event: InputEvent) -> void:
 		if page in ["departure","opening"]:get_viewport().set_input_as_handled();return
 	controller.accept(event)
 	if chart_input(event):get_viewport().set_input_as_handled();return
+	# Reading a long transmission must not move focus off its buttons or skip
+	# the text: the D-pad and the right stick scroll the text itself.
+	if dialogue_scroll_input(event):get_viewport().set_input_as_handled();return
 	# A camera button pressed in a menu is not a tap in flight when let go.
 	if event is InputEventJoypadButton and event.pressed and event.button_index==controller.look_button() and not page.is_empty():controller.look_hold_used=true
 	if event is InputEventMouseButton and not event.pressed:
@@ -2551,6 +2571,7 @@ func dialogue_page() -> void:
 	var own_line: bool=lines[line_index].get("speaker","")==session.name
 	art_image(imported_art.portrait(session.face_layers if own_line else lines[line_index].get("portrait",[]),session.face_photo if own_line else ""),transmission,112)
 	var body := RichTextLabel.new();body.custom_minimum_size=Vector2(0,92);body.size_flags_horizontal=Control.SIZE_EXPAND_FILL;body.size_flags_vertical=Control.SIZE_EXPAND_FILL;body.add_theme_font_size_override("normal_font_size",18);body.add_theme_color_override("default_color",Color("c9ded5"));transmission.add_child(body)
+	dialogue_body=body;dialogue_stick=0.0;dialogue_stick_left=0.0;dialogue_hold_direction=0;dialogue_hold_time=0.0
 	var line_text: String=str(lines[line_index].get("text",""))
 	if lines[line_index].has("text_id"):line_text=keyed_text(int(lines[line_index].text_id))
 	money_text(body,line_text)
@@ -2569,6 +2590,97 @@ func dialogue_page() -> void:
 	focus_if_visible.call_deferred(next)
 func focus_if_visible(control) -> void:
 	if is_instance_valid(control) and control.is_inside_tree() and control.is_visible_in_tree(): control.grab_focus()
+func dialogue_scrollable() -> bool:
+	if not is_instance_valid(dialogue_body) or not dialogue_body.is_visible_in_tree():return false
+	var bar:=dialogue_body.get_v_scroll_bar()
+	return bar.max_value>bar.page+.5
+func dialogue_scroll_step(direction: int) -> void:
+	"""One line of the transmission, from a digital press or repeat."""
+	if direction==0 or not is_instance_valid(dialogue_body):return
+	var bar:=dialogue_body.get_v_scroll_bar()
+	var line:=22.0
+	var font:=dialogue_body.get_theme_font("normal_font")
+	if font!=null:line=font.get_height(dialogue_body.get_theme_font_size("normal_font_size"))+2.0
+	bar.value=clampf(bar.value+direction*line,0.0,maxf(0.0,bar.max_value-bar.page))
+func dialogue_scroll_page(direction: int) -> void:
+	if direction==0 or not is_instance_valid(dialogue_body):return
+	var bar:=dialogue_body.get_v_scroll_bar()
+	bar.value=clampf(bar.value+direction*bar.page*.85,0.0,maxf(0.0,bar.max_value-bar.page))
+func dialogue_scroll_input(event: InputEvent) -> bool:
+	"""Either stick scrolls the transmission continuously; the D-pad and arrow
+	keys step through it and repeat while held. Consuming these keeps focus
+	navigation from moving off Back / Continue instead of reading."""
+	if page!="dialogue" or not is_instance_valid(dialogue_body):return false
+	if event is InputEventJoypadMotion:
+		if event.axis==JOY_AXIS_RIGHT_Y:dialogue_stick=event.axis_value
+		elif event.axis==JOY_AXIS_LEFT_Y:dialogue_stick_left=event.axis_value
+		else:return false
+		return dialogue_scrollable()
+	if not dialogue_scrollable():return false
+	if event is InputEventJoypadButton:
+		var button_step: int=-1 if event.button_index==JOY_BUTTON_DPAD_UP else (1 if event.button_index==JOY_BUTTON_DPAD_DOWN else 0)
+		if button_step==0:return false
+		if event.pressed:
+			dialogue_hold_direction=button_step;dialogue_hold_time=-DIALOGUE_HOLD_DELAY
+			dialogue_scroll_step(button_step)
+		elif dialogue_hold_direction==button_step:
+			dialogue_hold_direction=0;dialogue_hold_time=0.0
+		return true
+	if event is InputEventAction:
+		var action_step: int=-1 if event.action=="ui_up" else (1 if event.action=="ui_down" else 0)
+		if action_step==0:
+			if event.pressed and event.action=="ui_page_up":dialogue_scroll_page(-1)
+			elif event.pressed and event.action=="ui_page_down":dialogue_scroll_page(1)
+			else:return false
+		elif event.pressed:
+			dialogue_hold_direction=action_step;dialogue_hold_time=-DIALOGUE_HOLD_DELAY
+			dialogue_scroll_step(action_step)
+		elif dialogue_hold_direction==action_step:
+			dialogue_hold_direction=0;dialogue_hold_time=0.0
+		return true
+	if event is InputEventKey:
+		if event.keycode==KEY_PAGEUP:
+			if event.pressed and not event.echo:dialogue_scroll_page(-1)
+			return true
+		if event.keycode==KEY_PAGEDOWN:
+			if event.pressed and not event.echo:dialogue_scroll_page(1)
+			return true
+		if event.keycode==KEY_HOME or event.keycode==KEY_END:
+			if event.pressed and not event.echo:
+				var bar:=dialogue_body.get_v_scroll_bar()
+				bar.value=0.0 if event.keycode==KEY_HOME else maxf(0.0,bar.max_value-bar.page)
+			return true
+		var key_step:=0
+		if event.is_action_pressed("ui_up",true):key_step=-1
+		elif event.is_action_pressed("ui_down",true):key_step=1
+		if key_step==0:return false
+		if event.pressed and not event.echo:
+			dialogue_hold_direction=key_step;dialogue_hold_time=-DIALOGUE_HOLD_DELAY
+			dialogue_scroll_step(key_step)
+		elif not event.pressed and dialogue_hold_direction==key_step:
+			dialogue_hold_direction=0;dialogue_hold_time=0.0
+		return true
+	return false
+func dialogue_scroll_frame(delta: float) -> void:
+	if not dialogue_scrollable():return
+	var bar:=dialogue_body.get_v_scroll_bar()
+	var bottom:=maxf(0.0,bar.max_value-bar.page)
+	var stick:=dialogue_stick if absf(dialogue_stick)>=absf(dialogue_stick_left) else dialogue_stick_left
+	if absf(stick)>DIALOGUE_STICK_DEADZONE:
+		var strength:=clampf((absf(stick)-DIALOGUE_STICK_DEADZONE)/(1.0-DIALOGUE_STICK_DEADZONE),0.0,1.0)
+		bar.value=clampf(bar.value+signf(stick)*strength*DIALOGUE_STICK_SPEED*delta,0.0,bottom)
+	var held:=0
+	if Input.is_action_pressed("ui_up"):held-=1
+	if Input.is_action_pressed("ui_down"):held+=1
+	if held==0:
+		dialogue_hold_direction=0;dialogue_hold_time=0.0;return
+	if held!=dialogue_hold_direction:
+		dialogue_hold_direction=held;dialogue_hold_time=-DIALOGUE_HOLD_DELAY
+		return
+	dialogue_hold_time+=delta
+	while dialogue_hold_time>=DIALOGUE_HOLD_REPEAT:
+		dialogue_hold_time-=DIALOGUE_HOLD_REPEAT
+		dialogue_scroll_step(held)
 ## How long a death, a failure or a finished encounter waits for the
 ## explosion that caused it: past the flash, into the falling debris.
 const AFTERMATH_MS := 2800

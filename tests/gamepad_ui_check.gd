@@ -141,6 +141,21 @@ func run() -> void:
  await tap(JOY_BUTTON_A);await settle()
  expect(game.page.is_empty(),"A advances dialogue and resumes gameplay")
  expect(not game.controller.snapshot().fire,"Selecting a menu does not leave the weapon firing")
+ # A transmission longer than its box is read with the pad: the D-pad steps
+ # and repeats, the right stick scrolls continuously, and A still continues.
+ game.show_dialogue([{"speaker":"Test","text":"Long transmission. ".repeat(80)}],game.close_page);await settle()
+ var transmission: VScrollBar=game.dialogue_body.get_v_scroll_bar()
+ expect(transmission.max_value>transmission.page,"A long transmission overflows its box")
+ var before_scroll: float=transmission.value
+ await tap(JOY_BUTTON_DPAD_DOWN)
+ expect(transmission.value>before_scroll,"The D-pad scrolls a long transmission")
+ before_scroll=transmission.value
+ await tilt(JOY_AXIS_RIGHT_Y,.9)
+ for i in 4:game._process(.05)
+ await tilt(JOY_AXIS_RIGHT_Y,0)
+ expect(transmission.value>before_scroll,"The right stick scrolls a long transmission")
+ await tap(JOY_BUTTON_A);await settle()
+ expect(game.page.is_empty(),"A continues after the transmission was scrolled")
  await tap(JOY_BUTTON_START);await settle();await tap(JOY_BUTTON_A);await settle()
  expect(game.page.is_empty(),"A activates Resume")
  # The first pad and a hot-plugged replacement must both operate menus.
