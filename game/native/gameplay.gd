@@ -220,6 +220,15 @@ var map_title: Label
 var map_slice
 var map_showcase: VBoxContainer
 var map_picker: OptionButton
+## The station/species card toggle. It sits in the actions row, which the pad
+## cannot walk to from the chart, so Y (and B) reaches it without leaving the
+## zone.
+var chart_species_button: Button
+## The card below the side view: a focus stage of its own, so a pad can read
+## a long species list and reach its range dropdown.
+var chart_card: PanelContainer
+var chart_card_scroll: ScrollContainer
+var chart_habitat_picker: OptionButton
 var map_destination := 0
 ## Where the chart's Back goes when another page opened it (a board offer's
 ## Check location), instead of the station or flight.
@@ -1340,6 +1349,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode==KEY_ESCAPE:
+			if page in ["map","stream"] and chart_card_active():
+				if is_instance_valid(chart_habitat_picker) and chart_habitat_picker.get_popup().visible:chart_habitat_picker.get_popup().hide()
+				else:map_slice.grab_focus()
+				return
 			if page in ["dialogue","freeze","settings"]: return
 			if page.is_empty(): show_pause()
 			else: dock_back()
@@ -2950,7 +2963,7 @@ func show_map(autopilot_only: bool=false) -> void:
 	for station in session.stations: picker.add_item(station.name,station.id)
 	picker.selected=map_destination; picker.item_selected.connect(func(index): select_station(picker.get_item_id(index))); actions.add_child(picker)
 	species_toggle(actions,func():
-		if not map_unchosen:select_station(map_destination))
+		if not map_unchosen:select_station(map_destination,false))
 	var gap := Control.new(); gap.size_flags_horizontal=Control.SIZE_EXPAND_FILL; actions.add_child(gap)
 	if world.encounter_navigation_point()!=null:
 		bar_button(tr("Encounter waypoint"),func():
@@ -2974,7 +2987,10 @@ var map_stick_moving := false
 func chart_input(event: InputEvent) -> bool:
 	"""The chart has two keyboard stages: move the zone, then pick an exit.
 	Tab still reaches search, the station list and the explicit route actions."""
-	if page not in ["map","stream"] or not is_instance_valid(map_widget) or not is_instance_valid(map_slice):return false
+	if page not in ["map","stream"]:return false
+	if chart_shortcuts(event):return true
+	if not is_instance_valid(map_widget) or not is_instance_valid(map_slice):return false
+	if chart_card_active():return chart_card_input(event)
 	var focused := get_viewport().gui_get_focus_owner()
 	if focused!=map_widget and focused!=map_slice:return false
 	# Digital directions are sampled together each frame. Consume both press
@@ -2993,7 +3009,11 @@ func chart_input(event: InputEvent) -> bool:
 	elif event.is_action_pressed("ui_up",true):direction=Vector2.UP
 	elif event.is_action_pressed("ui_down",true):direction=Vector2.DOWN
 	if direction!=Vector2.ZERO:
-		if station_mode:map_slice.step(-1 if direction.x<0 or direction.y<0 else 1)
+		if station_mode:
+			# Left and right step through the side view; down moves focus to
+			# the station card below it, and up moves back towards the chart.
+			if direction.x!=0:map_slice.step(-1 if direction.x<0 else 1);return true
+			return false
 		return true
 	var fire: bool=event is InputEventKey and event.physical_keycode==key_bindings.fire
 	if event.is_action_pressed("ui_accept") or fire:
@@ -3009,6 +3029,61 @@ func chart_input(event: InputEvent) -> bool:
 		else:autonavigate_from_journal(map_destination,func():show_map(atlas_autopilot_only))
 		return true
 	return false
+func chart_shortcuts(event: InputEvent) -> bool:
+	"""X reaches the chart's area and Y swaps the station / species card, so
+	the pad does not have to walk focus through the actions row. N and B do the
+	same from the keyboard. A search field keeps its own keys."""
+	if page not in ["map","stream"]:return false
+	if event is InputEventKey:
+		if not event.pressed or event.echo:return false
+		if get_viewport().gui_get_focus_owner() is LineEdit:return false
+	if event is InputEventJoypadButton:
+		if not event.pressed:return false
+		if event.button_index==JOY_BUTTON_Y:toggle_chart_species();return true
+		if event.button_index==JOY_BUTTON_X:chart_select_area();return true
+		return false
+	if event is InputEventKey:
+		if event.physical_keycode==KEY_B:toggle_chart_species();return true
+		if event.physical_keycode==KEY_N:chart_select_area();return true
+	return false
+func toggle_chart_species() -> void:
+	if is_instance_valid(chart_species_button) and chart_species_button.is_visible_in_tree():chart_species_button.pressed.emit()
+func chart_select_area() -> void:
+	"""The area stage of the chart, or back to it from the side view, without
+	going through the station list first."""
+	if not is_instance_valid(map_widget) or not is_instance_valid(map_slice):return
+	if not map_widget.has_focus():
+		map_widget.grab_focus();return
+	var ids:=zone_stations(map_widget.lens_center)
+	if ids.is_empty():notice(zone_prompt(map_widget.lens_center)[1]);return
+	map_stick_moving=false
+	map_slice.choose(map_slice.selected_id if map_slice.selected_id in ids else ids[0])
+	map_slice.grab_focus()
+func chart_card_active() -> bool:
+	if not is_instance_valid(chart_card):return false
+	if is_instance_valid(chart_habitat_picker) and chart_habitat_picker.get_popup().visible:return true
+	var focused:=get_viewport().gui_get_focus_owner()
+	return focused!=null and (focused==chart_card or chart_card.is_ancestor_of(focused))
+func chart_card_input(event: InputEvent) -> bool:
+	"""The card below the side view: up and down read a long species list,
+	Enter opens its range list, and B goes back to the stations."""
+	if event is InputEventJoypadMotion:return true
+	if is_instance_valid(chart_habitat_picker) and chart_habitat_picker.get_popup().visible:
+		if event.is_action_pressed("ui_cancel"):
+			chart_habitat_picker.get_popup().hide();return true
+		return false
+	if event.is_action_pressed("ui_cancel"):
+		map_slice.grab_focus();return true
+	if event.is_action_pressed("ui_accept"):
+		if is_instance_valid(chart_habitat_picker):chart_habitat_picker.show_popup()
+		return true
+	if is_instance_valid(chart_card_scroll):
+		var step:=maxi(24,int(chart_card_scroll.get_v_scroll_bar().page*.18))
+		if event.is_action_pressed("ui_up",true):
+			chart_card_scroll.scroll_vertical=maxi(0,chart_card_scroll.scroll_vertical-step);return true
+		if event.is_action_pressed("ui_down",true):
+			chart_card_scroll.scroll_vertical+=step;return true
+	return false
 func pad_axis(axis: int) -> float:
 	return float(controller.axes.get(axis,0.0))
 func map_pad(delta: float) -> void:
@@ -3016,7 +3091,13 @@ func map_pad(delta: float) -> void:
 	direction keys do, pans the chart with the right and zooms on the
 	triggers about the zone, whatever holds focus. The D-pad follows the
 	focused chart stage, or moves between other controls. A zone walked
-	towards the edge takes the chart with it."""
+	towards the edge takes the chart with it. On the station card the sticks
+	read its species list instead."""
+	if chart_card_active():
+		if is_instance_valid(chart_card_scroll):
+			var tilt:=clampf(controller.stick().y+controller.stick(JOY_AXIS_RIGHT_X,JOY_AXIS_RIGHT_Y).y,-1,1)
+			if absf(tilt)>.01:chart_card_scroll.scroll_vertical+=int(tilt*650.0*delta)
+		return
 	if not is_instance_valid(map_widget) or map_widget.lens_radius<=0: return
 	var stick: Vector2=controller.stick()
 	if map_widget.has_focus():stick=(stick+map_widget.cursor_direction()).limit_length(1.0)
@@ -3099,10 +3180,16 @@ func station_chart(selection: int) -> HFlowContainer:
 	var card := PanelContainer.new(); card.add_theme_stylebox_override("panel",chart_panel()); card.size_flags_vertical=Control.SIZE_EXPAND_FILL; side.add_child(card)
 	# Short of rows, the side view gives up more of the column than the card.
 	if compact: card.size_flags_stretch_ratio=1.8
+	chart_card=card;chart_card.focus_mode=Control.FOCUS_ALL
 	# The card scrolls on its own, so a long warning or the species list
 	# shortens nothing but itself instead of pushing the key and the actions
 	# below the page's foot.
 	var card_scroll := ScrollContainer.new(); card_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED; card.add_child(card_scroll)
+	chart_card_scroll=card_scroll
+	card.focus_entered.connect(func():card.add_theme_stylebox_override("panel",chart_panel(Color("e5ae63")));chart_legend())
+	card.focus_exited.connect(func():card.add_theme_stylebox_override("panel",chart_panel());chart_legend())
+	map_slice.set_focus_neighbor(SIDE_BOTTOM,map_slice.get_path_to(card))
+	card.set_focus_neighbor(SIDE_TOP,card.get_path_to(map_slice))
 	var row := HBoxContainer.new(); row.add_theme_constant_override("separation",12); row.size_flags_horizontal=Control.SIZE_EXPAND_FILL; row.size_flags_vertical=Control.SIZE_EXPAND_FILL; card_scroll.add_child(row)
 	var facts := VBoxContainer.new(); facts.custom_minimum_size.x=190 if compact else 230; facts.size_flags_horizontal=Control.SIZE_FILL; facts.size_flags_vertical=Control.SIZE_SHRINK_BEGIN; facts.add_theme_constant_override("separation",2); row.add_child(facts)
 	map_title=label("",20 if compact else 24,facts); map_title.modulate=Color("eef6ff")
@@ -3120,7 +3207,7 @@ func station_chart(selection: int) -> HFlowContainer:
 		# Its own line, wrapping, so a narrow window does not widen the chart.
 		var gestures := label(map_widget.tooltip_text,13,legend); gestures.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART; gestures.modulate=Color("7f96ad")
 		if controller.device>=0 or not Input.get_connected_joypads().is_empty():
-			gestures.text=tr("Pad: left stick moves the zone · right stick pans · LB / RB station · LT / RT zoom on the zone")
+			gestures.text=tr("Pad: left stick moves the zone · right stick pans · LB / RB station · LT / RT zoom on the zone")+"  ·  Y / %s  %s / %s  ·  X / %s  %s"%[OS.get_keycode_string(KEY_B),tr("Station"),tr("Species"),OS.get_keycode_string(KEY_N),tr("Select area")]
 	# A flow, so a narrow window wraps the actions onto a second row instead
 	# of pushing the whole chart off the side.
 	var actions := HFlowContainer.new(); actions.add_theme_constant_override("h_separation",10); actions.add_theme_constant_override("v_separation",8)
@@ -3133,16 +3220,17 @@ func station_chart(selection: int) -> HFlowContainer:
 func chart_legend() -> void:
 	if page not in ["map","stream"]:return
 	var station_mode: bool=is_instance_valid(map_slice) and map_slice.has_focus()
+	var card_mode: bool=is_instance_valid(chart_card) and chart_card.has_focus()
 	if is_instance_valid(map_widget) and (station_mode or map_widget.has_focus()):map_widget.select_area(station_mode)
 	var legend:=overlay.find_child("KeyLegend",true,false)
 	if legend==null:return
 	var entries: Array=legend.get_children()
-	entries[1].text=tr("Move zone") if station_mode else tr("Back")
-	entries[3].text=tr("Choose station") if station_mode else tr("Move zone")
+	entries[1].text=tr("Move zone") if station_mode and not card_mode else tr("Back")
+	entries[3].text=tr("Navigate") if card_mode else (tr("Choose station") if station_mode else tr("Move zone"))
 	entries[4].text=OS.get_keycode_string(key_bindings.fire)+" / Enter / A"
-	entries[5].text=tr("Set destination") if station_mode else tr("Select area")
-func chart_panel() -> StyleBoxFlat:
-	var style := StyleBoxFlat.new(); style.bg_color=Color("071631cc"); style.border_color=Color("2f6fa8"); style.set_border_width_all(1); style.set_content_margin_all(10)
+	entries[5].text=tr("Range on chart") if card_mode else (tr("Set destination") if station_mode else tr("Select area"))
+func chart_panel(accent := Color("2f6fa8")) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new(); style.bg_color=Color("071631cc"); style.border_color=accent; style.set_border_width_all(1); style.set_content_margin_all(10)
 	return style
 func shorten_chart_actions(actions: HFlowContainer, search: LineEdit, picker: OptionButton) -> void:
 	"""Switches the chart's actions to their short labels once the full ones
@@ -3163,12 +3251,14 @@ func species_toggle(parent: Node, refresh: Callable) -> Button:
 	"""Swaps the card between the station and the species living there, and
 	keeps the choice for the next chart."""
 	var toggle := bar_button("",func(): pass,parent)
+	chart_species_button=toggle
 	toggle.text=tr("Station") if stream_species else tr("Species")
 	toggle.pressed.connect(func(): stream_species=not stream_species; toggle.text=tr("Station") if stream_species else tr("Species"); refresh.call())
 	return toggle
 func show_station_card(id: int, facts: String, empty_title: String=tr("No exits")) -> void:
 	map_title.text=session.stations[id].name if id>=0 else empty_title
 	map_info.text=facts
+	chart_habitat_picker=null
 	for child in map_showcase.get_children(): map_showcase.remove_child(child); child.queue_free()
 	if id<0: return
 	if stream_species: show_habitat(id,map_showcase); return
@@ -3277,9 +3367,9 @@ func station_figures(id: int) -> Dictionary:
 func tech_text(id: int) -> String:
 	# The original reads the tech level only for a station already visited.
 	return str(session.stations[id].tech) if session.discovered[id] or id==session.station_id else "?"
-func select_station(id: int) -> void:
+func select_station(id: int, recenter := true) -> void:
 	map_destination=id;map_unchosen=false
-	follow_zone(id)
+	if recenter:follow_zone(id)
 	map_picker.select(id)
 	if is_instance_valid(map_route_button):map_route_button.disabled=false
 	var denial: String = world.stream_denial(id)
@@ -3838,7 +3928,7 @@ func habitat_picker(parent: Node) -> void:
 	# a letter a line next to a long species name.
 	var line := VBoxContainer.new();line.add_theme_constant_override("separation",4);parent.add_child(line)
 	label(tr("Range on chart"),13,line).modulate=Color("93b5aa")
-	var picker := OptionButton.new();StationTheme.style_option(picker,golden(),touch.enabled());line.add_child(picker)
+	var picker := OptionButton.new();chart_habitat_picker=picker;StationTheme.style_option(picker,golden(),touch.enabled());line.add_child(picker)
 	# The pictures are the original's full item art; at that size the button
 	# grew taller than the card.
 	picker.add_theme_constant_override("icon_max_width",34);picker.clip_text=true

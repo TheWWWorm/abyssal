@@ -257,6 +257,50 @@ func run() -> void:
  for i in 8:game._process(.05)
  await tilt(JOY_AXIS_RIGHT_X,0)
  expect(chart.pan.x<pan.x and chart.lens_center==lens,"The right stick pans the chart and leaves the zone")
+ # The chart's card toggle and area selection are reachable without walking
+ # focus through the actions row.
+ await tap(JOY_BUTTON_Y)
+ expect(game.stream_species and game.chart_species_button.text==tr("Station"),"Y switches the chart card to species")
+ await tap(JOY_BUTTON_Y)
+ expect(not game.stream_species and game.chart_species_button.text==tr("Species"),"Y switches the chart card back to the station")
+ await tap(JOY_BUTTON_X)
+ expect(game.map_slice.has_focus(),"X selects the chart's area")
+ await tap(JOY_BUTTON_X)
+ expect(game.map_widget.has_focus(),"X returns from the side view to the area")
+ var hotkey:=InputEventKey.new();hotkey.physical_keycode=KEY_B;hotkey.keycode=KEY_B;hotkey.pressed=true
+ Input.parse_input_event(hotkey);await process_frame
+ expect(game.stream_species,"B switches the chart card")
+ hotkey=hotkey.duplicate();hotkey.physical_keycode=KEY_N;hotkey.keycode=KEY_N;hotkey.pressed=true
+ Input.parse_input_event(hotkey);await process_frame
+ expect(game.map_slice.has_focus(),"N selects the chart's area")
+ # Selecting the area then moving the zone must not be undone by the card
+ # toggle: Y only redraws the card, it does not bring the station back under
+ # the zone while the stick is still held.
+ game.show_map();await settle()
+ chart=game.map_widget
+ await tap(JOY_BUTTON_A)
+ var anchored: Vector2=chart.lens_center
+ await tilt(JOY_AXIS_LEFT_X,.9)
+ for i in 8:game._process(.05)
+ var moved: Vector2=chart.lens_center
+ expect(moved.distance_to(anchored)>1,"The area keeps moving after it was selected")
+ await tap(JOY_BUTTON_Y)
+ expect(chart.lens_center==moved,"Switching the chart card leaves the scrolled area where it is")
+ await tilt(JOY_AXIS_LEFT_X,0)
+ # The station card below the side view is a third focus stage. Down reaches
+ # it, Y builds the species list, and A opens its range dropdown.
+ await tap(JOY_BUTTON_X)
+ await tap(JOY_BUTTON_DPAD_DOWN)
+ expect(game.chart_card.has_focus(),"D-pad down reaches the station card")
+ await tap(JOY_BUTTON_Y)
+ await tap(JOY_BUTTON_A)
+ expect(is_instance_valid(game.chart_habitat_picker) and game.chart_habitat_picker.get_popup().visible,"A opens the station card's range dropdown")
+ await tap(JOY_BUTTON_B)
+ expect(not game.chart_habitat_picker.get_popup().visible,"B closes the range dropdown")
+ await tap(JOY_BUTTON_B)
+ expect(game.map_slice.has_focus(),"B returns from the station card to the side view")
+ await tap(JOY_BUTTON_B)
+ expect(game.map_widget.has_focus(),"B returns from the side view to the area")
  await tap(JOY_BUTTON_B);await settle()
  game.show_settings("gamepad");await settle()
  var labels: Array=game.settings_panel.find_children("*","",true,false).filter(func(node):return node is Label or node is Button).map(func(node):return node.text)
