@@ -1081,6 +1081,16 @@ func check_dock_navigation(game) -> void:
  expect(game.page=="ship_status","The equipment shop's ship line opens the ship page")
  game.dock_back()
  expect(game.page=="market" and game.market_category=="equipment" and game.equipment_tab==1,"Back from ship details preserves the equipment tab")
+ # LB/RB walk Shop, Ship equipment and the ship page as one tab row.
+ var shoulder:=InputEventJoypadButton.new();shoulder.device=3;shoulder.button_index=JOY_BUTTON_RIGHT_SHOULDER;shoulder.pressed=true
+ game._input(shoulder)
+ expect(game.page=="ship_status" and game.ship_status_from_equipment,"RB moves from Ship equipment to the ship page")
+ shoulder=shoulder.duplicate();game._input(shoulder)
+ expect(game.page=="market" and game.market_category=="equipment" and game.equipment_tab==0,"RB wraps from the ship page to Shop")
+ shoulder=shoulder.duplicate();shoulder.button_index=JOY_BUTTON_LEFT_SHOULDER;game._input(shoulder)
+ expect(game.page=="ship_status" and game.ship_status_from_equipment,"LB wraps from Shop to the ship page")
+ shoulder=shoulder.duplicate();game._input(shoulder)
+ expect(game.page=="market" and game.market_category=="equipment" and game.equipment_tab==1,"LB returns from the ship page to Ship equipment")
  game.dock_back()
  var shop=game.column.find_children("*","Button",true,false).filter(func(node):return node.accessibility_name=="Equipment shop")
  expect(game.page=="hangar" and shop.size()==1,"The hangar offers the equipment shop again")

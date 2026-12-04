@@ -308,6 +308,22 @@ func run() -> void:
  await tap(JOY_BUTTON_B)
  expect(game.map_widget.has_focus(),"B returns from the side view to the area")
  await tap(JOY_BUTTON_B);await settle()
+ # The equipment store's Shop, Ship equipment and ship page are one tab row
+ # under the bumpers, like Cargo and Workshop.
+ game.show_market("equipment");await settle()
+ expect(game.page=="market" and game.equipment_tab==0,"The equipment shop opens on Shop")
+ await tap(JOY_BUTTON_RIGHT_SHOULDER)
+ expect(game.page=="market" and game.equipment_tab==1,"RB moves to Ship equipment")
+ await tap(JOY_BUTTON_RIGHT_SHOULDER)
+ expect(game.page=="ship_status" and game.ship_status_from_equipment,"RB moves to the ship page")
+ await tap(JOY_BUTTON_RIGHT_SHOULDER)
+ expect(game.page=="market" and game.equipment_tab==0,"RB wraps from the ship page to Shop")
+ await tap(JOY_BUTTON_LEFT_SHOULDER)
+ expect(game.page=="ship_status" and game.ship_status_from_equipment,"LB wraps from Shop to the ship page")
+ await tap(JOY_BUTTON_LEFT_SHOULDER)
+ expect(game.page=="market" and game.equipment_tab==1,"LB returns from the ship page to Ship equipment")
+ await tap(JOY_BUTTON_LEFT_SHOULDER)
+ expect(game.page=="market" and game.equipment_tab==0,"LB moves from Ship equipment to Shop")
  # Dropdown lists wrap with the pad, including at their first choice, where
  # a stock PopupMenu would simply ignore Up.
  game.show_settings("display");await settle()

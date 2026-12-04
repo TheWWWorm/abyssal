@@ -1456,6 +1456,11 @@ func _input(event: InputEvent) -> void:
 		elif event is InputEventKey and event.pressed and not event.echo and event.physical_keycode==key_bindings.harpoon:weapon_presses.hook=true
 	if touch.handle(event):get_viewport().set_input_as_handled();return
 	if page=="transit":return
+	if event is InputEventJoypadButton and event.pressed and event.button_index in [JOY_BUTTON_LEFT_SHOULDER,JOY_BUTTON_RIGHT_SHOULDER]:
+		if page=="ship_status" and ship_status_from_equipment:
+			switch_equipment_tab(-1 if event.button_index==JOY_BUTTON_LEFT_SHOULDER else 1);get_viewport().set_input_as_handled();return
+		if page=="market" and market_category=="equipment":
+			switch_equipment_tab(-1 if event.button_index==JOY_BUTTON_LEFT_SHOULDER else 1);get_viewport().set_input_as_handled();return
 	if page=="market" and market_category in ["trade","manufacture"] and event is InputEventJoypadButton and event.pressed and event.button_index in [JOY_BUTTON_LEFT_SHOULDER,JOY_BUTTON_RIGHT_SHOULDER]:
 		switch_goods_tab("trade" if event.button_index==JOY_BUTTON_LEFT_SHOULDER else "manufacture");get_viewport().set_input_as_handled();return
 	if page=="map" and event is InputEventJoypadButton and event.pressed and event.button_index in [JOY_BUTTON_LEFT_SHOULDER,JOY_BUTTON_RIGHT_SHOULDER] and is_instance_valid(map_slice):
@@ -1811,8 +1816,10 @@ func autonavigate_from_journal(destination: int, back: Callable=Callable()) -> v
 	else:notice(world.message)
 ## Where Back leaves the ship page for: the hub that opened it.
 var ship_status_back := Callable()
-func show_ship_status(back: Callable=Callable()) -> void:
-	ship_status_back=back
+## True while the ship page is the third stage of the equipment shop's tabs.
+var ship_status_from_equipment := false
+func show_ship_status(back: Callable=Callable(), from_equipment := false) -> void:
+	ship_status_back=back;ship_status_from_equipment=from_equipment
 	open_page(tr("Ship and cargo"),"ship_status")
 	var ship=session.ship
 	var palette := colours()
@@ -2834,6 +2841,7 @@ func trade_amount(station: Dictionary, item, buying: bool, count: int) -> void:
 	if moved<1: notice(tr("Insufficient credits, cargo space or stock.")); return
 	notice(Coin.coins((tr("Bought %d t of %s for %d cr") if buying else tr("Sold %d t of %s for %d cr"))%[moved,item_name(item.id),absi(session.credits-before)]))
 func show_market(kind: String, reset: bool=false) -> void:
+	if kind=="equipment":ship_status_from_equipment=false
 	if reset: equipment_tab=0;market_floor_kind=""
 	# The Workshop opens on what the hold can make; Cargo keeps the good
 	# picked, which after a Make is the product, ready to sell.
@@ -3010,10 +3018,12 @@ func chart_input(event: InputEvent) -> bool:
 	elif event.is_action_pressed("ui_down",true):direction=Vector2.DOWN
 	if direction!=Vector2.ZERO:
 		if station_mode:
-			# Left and right step through the side view; down moves focus to
-			# the station card below it, and up moves back towards the chart.
+			# Left and right step through the side view. A pad's Down moves
+			# focus to the station card below it; the keyboard keeps all four
+			# arrows on the station cycle.
 			if direction.x!=0:map_slice.step(-1 if direction.x<0 else 1);return true
-			return false
+			if event is InputEventJoypadButton and direction.y>0:return false
+			map_slice.step(-1 if direction.y<0 else 1);return true
 		return true
 	var fire: bool=event is InputEventKey and event.physical_keycode==key_bindings.fire
 	if event.is_action_pressed("ui_accept") or fire:
@@ -4060,7 +4070,7 @@ func equipment_browser(station: Dictionary, ships: bool=false) -> void:
 	if not ships:
 		# The ship being outfitted, its free slots and its hold.
 		# The ship line opens the ship page, and Back from there returns here.
-		var holder := button("",func():show_ship_status(func():show_market("equipment")),ship_strip if is_instance_valid(ship_strip) else column)
+		var holder := button("",func():show_ship_status(func():show_market("equipment"),true),ship_strip if is_instance_valid(ship_strip) else column)
 		holder.name="ShipLine";holder.accessibility_name=content.ship_name(session.ship.id);holder.tooltip_text=tr("Ship and cargo")
 		holder.custom_minimum_size.y=52 if ui.size.y<700 else 56
 		var strip := HBoxContainer.new();strip.add_theme_constant_override("separation",16);holder.add_child(strip)
@@ -4239,6 +4249,16 @@ func trade_arrow(key: String, icon: String, name: String, disabled: bool, action
 	return arrow
 func switch_goods_tab(target: String) -> void:
 	if market_category!=target:show_market(target)
+func switch_equipment_tab(step: int) -> void:
+	"""LB/RB walk Shop, Ship equipment and the ship page as one three-stage
+	tab row. The ship page keeps the shop tab that opened it for Back."""
+	if page=="ship_status" and ship_status_from_equipment:
+		equipment_tab=1 if step<0 else 0
+		market_selection=0;list_offsets.clear();show_market("equipment");return
+	var target:=equipment_tab+step
+	if target<0 or target>1:
+		show_ship_status(func():show_market("equipment"),true);return
+	equipment_tab=target;market_selection=0;list_offsets.clear();show_market("equipment")
 func goods_browser(station: Dictionary, manufacturing: bool=false) -> void:
 	var kind: String="manufacture" if manufacturing else "trade"
 	var palette := colours()
