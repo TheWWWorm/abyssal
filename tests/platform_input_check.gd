@@ -13,6 +13,19 @@ func finger(touch, id: int, position: Vector2, down: bool, cancel: bool=false) -
  var event:=InputEventScreenTouch.new();event.index=id;event.position=position;event.pressed=down;event.canceled=cancel;touch.handle(event)
 func drag(touch, id: int, position: Vector2, relative: Vector2) -> void:
  var event:=InputEventScreenDrag.new();event.index=id;event.position=position;event.relative=relative;touch.handle(event)
+func check_system_keys(touch) -> void:
+ # Android's volume rocker arrives as a key, but it must not switch a phone
+ # away from its touch interface.
+ touch.mode=0;touch.last_input="touch"
+ for key in [KEY_VOLUMEUP,KEY_VOLUMEDOWN]:
+  var volume:=InputEventKey.new();volume.keycode=key;volume.pressed=true
+  touch.record_input(volume)
+  expect(touch.last_input=="touch" and touch.enabled(),"Volume key %d keeps the touch interface"%key)
+ var ordinary:=InputEventKey.new();ordinary.keycode=KEY_A;ordinary.pressed=true
+ touch.record_input(ordinary)
+ expect(touch.last_input=="keyboard" and not touch.enabled(),"An ordinary key still selects the keyboard interface")
+ touch.last_input="touch";touch.mode=1
+
 func check_weapon_taps(touch) -> void:
  touch.size=Vector2(1280,720);touch.arrange()
  var guns: Vector2=touch.zones.guns.get_center()
@@ -157,6 +170,7 @@ func run() -> void:
  var touch=preload("res://native/input/touch_controls.gd").new();root.add_child(touch);touch.mode=1;touch.set_active(true)
  await process_frame
  check_weapon_taps(touch)
+ check_system_keys(touch)
  await check_cooldown_redraw(touch)
  check_mirrored_throttle(touch)
  check_throttle_slider(touch)

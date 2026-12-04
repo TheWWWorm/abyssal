@@ -268,12 +268,17 @@ func advance(real_seconds: float, input: Dictionary={}) -> void:
 		accumulator-=STEP_MS
 		capture_cooldown_timers()
 		var substeps: int = speed
+		# One snapshot for the whole batch, not one per substep. The render
+		# interpolates from it to the final state over the next STEP_MS of wall
+		# time, so at 8× it shows 320 ms of simulated travel: taking the
+		# snapshot inside the loop left only the last 40 ms, and the rest of
+		# the batch jumped at the tick boundary.
+		if render_interpolation_enabled:
+			previous_render_poses.clear()
+			for actor in [region.player]+region.enemies+region.friends+region.creatures:
+				previous_render_poses[actor.get_instance_id()]=actor.pose.godot_transform()
+			previous_render_bank=region.player.visual_bank
 		for _i in substeps:
-			if render_interpolation_enabled:
-				previous_render_poses.clear()
-				for actor in [region.player]+region.enemies+region.friends+region.creatures:
-					previous_render_poses[actor.get_instance_id()]=actor.pose.godot_transform()
-				previous_render_bank=region.player.visual_bank
 			var tick_input := input.duplicate()
 			for action in weapon_pending:tick_input[action]=true
 			weapon_pending.clear()

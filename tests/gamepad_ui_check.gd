@@ -141,6 +141,21 @@ func run() -> void:
  await tap(JOY_BUTTON_A);await settle()
  expect(game.page.is_empty(),"A advances dialogue and resumes gameplay")
  expect(not game.controller.snapshot().fire,"Selecting a menu does not leave the weapon firing")
+ # A transmission longer than its box is read with the pad: the D-pad steps
+ # and repeats, the right stick scrolls continuously, and A still continues.
+ game.show_dialogue([{"speaker":"Test","text":"Long transmission. ".repeat(80)}],game.close_page);await settle()
+ var transmission: VScrollBar=game.dialogue_body.get_v_scroll_bar()
+ expect(transmission.max_value>transmission.page,"A long transmission overflows its box")
+ var before_scroll: float=transmission.value
+ await tap(JOY_BUTTON_DPAD_DOWN)
+ expect(transmission.value>before_scroll,"The D-pad scrolls a long transmission")
+ before_scroll=transmission.value
+ await tilt(JOY_AXIS_RIGHT_Y,.9)
+ for i in 4:game._process(.05)
+ await tilt(JOY_AXIS_RIGHT_Y,0)
+ expect(transmission.value>before_scroll,"The right stick scrolls a long transmission")
+ await tap(JOY_BUTTON_A);await settle()
+ expect(game.page.is_empty(),"A continues after the transmission was scrolled")
  await tap(JOY_BUTTON_START);await settle();await tap(JOY_BUTTON_A);await settle()
  expect(game.page.is_empty(),"A activates Resume")
  # The first pad and a hot-plugged replacement must both operate menus.
@@ -242,7 +257,103 @@ func run() -> void:
  for i in 8:game._process(.05)
  await tilt(JOY_AXIS_RIGHT_X,0)
  expect(chart.pan.x<pan.x and chart.lens_center==lens,"The right stick pans the chart and leaves the zone")
+ # The chart's card toggle and area selection are reachable without walking
+ # focus through the actions row.
+ await tap(JOY_BUTTON_Y)
+ expect(game.stream_species and game.chart_species_button.text==tr("Station"),"Y switches the chart card to species")
+ await tap(JOY_BUTTON_Y)
+ expect(not game.stream_species and game.chart_species_button.text==tr("Species"),"Y switches the chart card back to the station")
+ await tap(JOY_BUTTON_X)
+ expect(game.map_slice.has_focus(),"X selects the chart's area")
+ await tap(JOY_BUTTON_X)
+ expect(game.map_widget.has_focus(),"X returns from the side view to the area")
+ var hotkey:=InputEventKey.new();hotkey.physical_keycode=KEY_B;hotkey.keycode=KEY_B;hotkey.pressed=true
+ Input.parse_input_event(hotkey);await process_frame
+ expect(game.stream_species,"B switches the chart card")
+ hotkey=hotkey.duplicate();hotkey.physical_keycode=KEY_N;hotkey.keycode=KEY_N;hotkey.pressed=true
+ Input.parse_input_event(hotkey);await process_frame
+ expect(game.map_slice.has_focus(),"N selects the chart's area")
+ # Selecting the area then moving the zone must not be undone by the card
+ # toggle: Y only redraws the card, it does not bring the station back under
+ # the zone while the stick is still held.
+ game.show_map();await settle()
+ chart=game.map_widget
+ await tap(JOY_BUTTON_A)
+ var anchored: Vector2=chart.lens_center
+ await tilt(JOY_AXIS_LEFT_X,.9)
+ for i in 8:game._process(.05)
+ var moved: Vector2=chart.lens_center
+ expect(moved.distance_to(anchored)>1,"The area keeps moving after it was selected")
+ await tap(JOY_BUTTON_Y)
+ expect(chart.lens_center==moved,"Switching the chart card leaves the scrolled area where it is")
+ await tilt(JOY_AXIS_LEFT_X,0)
+ # The station card below the side view is a third focus stage. Down reaches
+ # it, Y builds the species list, and A opens its range dropdown.
+ await tap(JOY_BUTTON_X)
+ await tap(JOY_BUTTON_DPAD_DOWN)
+ expect(game.chart_card.has_focus(),"D-pad down reaches the station card")
+ if game.session.fish_found.size()>1:game.session.fish_found[0]=true;game.session.fish_found[1]=true
+ await tap(JOY_BUTTON_Y)
+ await tap(JOY_BUTTON_A)
+ expect(is_instance_valid(game.chart_habitat_picker) and game.chart_habitat_picker.get_popup().visible,"A opens the station card's range dropdown")
+ var range_popup: PopupMenu=game.chart_habitat_picker.get_popup()
+ expect(range_popup.item_count>1,"The range dropdown has more than one choice")
+ range_popup.set_focused_item(0)
+ await tap(JOY_BUTTON_DPAD_UP)
+ expect(range_popup.get_focused_item()==range_popup.item_count-1,"D-pad up wraps the range dropdown")
+ await tap(JOY_BUTTON_B)
+ expect(not game.chart_habitat_picker.get_popup().visible,"B closes the range dropdown")
+ await tap(JOY_BUTTON_B)
+ expect(game.map_slice.has_focus(),"B returns from the station card to the side view")
+ await tap(JOY_BUTTON_B)
+ expect(game.map_widget.has_focus(),"B returns from the side view to the area")
  await tap(JOY_BUTTON_B);await settle()
+ # The equipment store's Shop, Ship equipment and ship page are one tab row
+ # under the bumpers, like Cargo and Workshop.
+ game.show_market("equipment");await settle()
+ expect(game.page=="market" and game.equipment_tab==0,"The equipment shop opens on Shop")
+ await tap(JOY_BUTTON_RIGHT_SHOULDER)
+ expect(game.page=="market" and game.equipment_tab==1,"RB moves to Ship equipment")
+ await tap(JOY_BUTTON_RIGHT_SHOULDER)
+ expect(game.page=="ship_status" and game.ship_status_from_equipment,"RB moves to the ship page")
+ await tap(JOY_BUTTON_RIGHT_SHOULDER)
+ expect(game.page=="market" and game.equipment_tab==0,"RB wraps from the ship page to Shop")
+ await tap(JOY_BUTTON_LEFT_SHOULDER)
+ expect(game.page=="ship_status" and game.ship_status_from_equipment,"LB wraps from Shop to the ship page")
+ await tap(JOY_BUTTON_LEFT_SHOULDER)
+ expect(game.page=="market" and game.equipment_tab==1,"LB returns from the ship page to Ship equipment")
+ await tap(JOY_BUTTON_LEFT_SHOULDER)
+ expect(game.page=="market" and game.equipment_tab==0,"LB moves from Ship equipment to Shop")
+ # Dropdown lists wrap with the pad, including at their first choice, where
+ # a stock PopupMenu would simply ignore Up.
+ game.show_settings("display");await settle()
+ var fps_row=game.find_option(game.settings_panel.column,"fps_limit")
+ fps_row.grab_focus();await settle()
+ await tap(JOY_BUTTON_A)
+ var choices: OptionButton=fps_row.get_node("List")
+ var popup: PopupMenu=choices.get_popup()
+ expect(popup.visible,"A opens the frame-rate dropdown")
+ popup.set_focused_item(0)
+ await tap(JOY_BUTTON_DPAD_UP)
+ expect(popup.get_focused_item()==popup.item_count-1,"D-pad up at the first choice wraps to the last")
+ await tap(JOY_BUTTON_DPAD_DOWN)
+ expect(popup.get_focused_item()==0,"D-pad down at the last choice wraps to the first")
+ popup.hide();await settle()
+ # On a short window even the language list scrolls. Wrapping to its last
+ # choice must bring that choice into view, not leave the list at the top.
+ root.size=Vector2i(1280,420);await settle()
+ game.show_settings("display");await settle()
+ var language_row=game.find_option(game.settings_panel.column,"language")
+ language_row.grab_focus();await settle()
+ await tap(JOY_BUTTON_A)
+ var language_list: OptionButton=language_row.get_node("List")
+ var language_popup: PopupMenu=language_list.get_popup()
+ language_popup.set_focused_item(0)
+ await tap(JOY_BUTTON_DPAD_UP)
+ var lists: Array=language_popup.find_children("*","ScrollContainer",true,false)
+ expect(language_popup.get_focused_item()==language_popup.item_count-1 and not lists.is_empty() and lists[0].scroll_vertical>0,"D-pad up scrolls a long dropdown to its wrapped last choice")
+ language_popup.hide();await settle()
+ root.size=Vector2i(1280,720);await settle()
  game.show_settings("gamepad");await settle()
  var labels: Array=game.settings_panel.find_children("*","",true,false).filter(func(node):return node is Label or node is Button).map(func(node):return node.text)
  expect(labels.has("Left stick up/down") and labels.has("Right stick left/right"),"Each stick axis can be reassigned")

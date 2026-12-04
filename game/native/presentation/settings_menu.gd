@@ -73,6 +73,8 @@ var tab_bar: GridContainer
 var subtitle: Label
 var legend: HFlowContainer
 var back_button: Button
+## The dropdown list currently open, so its first and last choices can wrap.
+var open_popup: PopupMenu
 var fonts := {}
 var rebuild_revision := 0
 
@@ -303,6 +305,21 @@ func _input(event: InputEvent) -> void:
 		if (event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_ESCAPE) or (event is InputEventJoypadButton and event.pressed and event.button_index==JOY_BUTTON_B):
 			close_restart();get_viewport().set_input_as_handled()
 		return
+	# A dropdown's first choice is where most settings open, and the stock list
+	# stops there instead of wrapping; with a pad the up direction then does
+	# nothing at all. Let both ends continue round the list.
+	if is_instance_valid(open_popup) and open_popup.visible and open_popup.item_count>0:
+		# Drive the list ourselves rather than relying on PopupMenu's stock
+		# navigation. It neither wraps at the ends nor always scrolls the
+		# focused row into view when the pad sends a directional event.
+		var step: int=-1 if event.is_action_pressed("ui_up",true) else (1 if event.is_action_pressed("ui_down",true) else 0)
+		if step!=0:
+			var count:=open_popup.item_count
+			var focused:=open_popup.get_focused_item()
+			if focused<0:focused=0 if step<0 else -1
+			var next:=posmod(focused+step,count)
+			open_popup.set_focused_item(next);open_popup.scroll_to_item(next)
+			get_viewport().set_input_as_handled();return
 	if scroll!=null:
 		# A pointer may hit the visible part of a clipped row. Focusing it on
 		# press must not move the target before the release activates it.
@@ -442,13 +459,20 @@ func chooser(title: String, names: Array, current: int, key: String, choose: Cal
 		else: restore_focus())
 	# A press outside an open list closes it; the same press on this row must
 	# not open it again straight away.
-	list.get_popup().popup_hide.connect(func(): list.set_meta("closed_at",Time.get_ticks_msec()))
+	list.get_popup().popup_hide.connect(func():
+		list.set_meta("closed_at",Time.get_ticks_msec())
+		if open_popup==list.get_popup():open_popup=null)
 	node.pressed.connect(func():
 		if Time.get_ticks_msec()-int(list.get_meta("closed_at",-10000))<300:return
+		open_popup=list.get_popup()
 		list.show_popup()
 		# Embedded menus include the frame's padding after placement. Keep
 		# that last few pixels, and every choice, inside the scaled viewport.
 		var popup := list.get_popup()
+		# A long list opens at its top in Godot, even when the focused choice is
+		# far down it; bring the current choice into view before the player
+		# presses Up against an invisible first row.
+		if popup.get_focused_item()>=0:popup.scroll_to_item(popup.get_focused_item())
 		if popup.is_embedded():
 			var bounds := get_viewport().get_visible_rect()
 			var low := bounds.position+Vector2(6,6)
