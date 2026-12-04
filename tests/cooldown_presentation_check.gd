@@ -29,6 +29,7 @@ func run() -> void:
 			for charging in [false,true]:check_frames(fps,speed,charging)
 	check_speed_changes()
 	check_transitions()
+	check_motion_interpolation()
 	if OS.get_cmdline_user_args().size()>1:
 		var file:=FileAccess.open(OS.get_cmdline_user_args()[1],FileAccess.WRITE)
 		file.store_string(JSON.stringify(samples,"\t"))
@@ -125,3 +126,24 @@ func check_transitions() -> void:
 	world.depart();world.region.player.boost();world.region.player.boost_timer=120
 	expect(is_equal_approx(world.render_boost_timer(),120.0),"A new dive cannot reuse the previous player's timer sample")
 	world.dispose()
+
+func check_motion_interpolation() -> void:
+	# Time warp runs several simulation steps in one 40 ms batch. The view must
+	# interpolate across the whole batch; keeping only the last substep's pose
+	# made the hull crawl at 1x and jump the rest of the batch at each tick.
+	for speed in [2,4,8,16]:
+		var world=fixture();world.render_interpolation_enabled=true
+		var player=world.region.player
+		player.throttle=100.0;player.throttle_target=100
+		var start: Vector3=player.pose.godot_transform().origin
+		world.speed=speed;world.accumulator=0.0
+		world.advance(.04)
+		var snapshot: Transform3D=world.previous_render_poses.get(player.get_instance_id(),Transform3D())
+		var finish: Vector3=player.pose.godot_transform().origin
+		var travelled: float=start.distance_to(finish)
+		expect(snapshot.origin.distance_to(start)<.001,"%dx: the pose snapshot starts the batch, not the last substep"%speed)
+		expect(snapshot.origin.distance_to(finish)>travelled*.99,"%dx: interpolation spans the whole batch"%speed)
+		world.accumulator=20.0
+		var middle: Vector3=world.render_pose(player).origin
+		expect(middle.distance_to(start)>.01 and middle.distance_to(finish)>.01,"%dx: the midpoint is rendered between the batch's poses"%speed)
+		world.dispose()
