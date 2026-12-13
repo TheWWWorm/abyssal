@@ -177,6 +177,19 @@ var lines: Array = []
 var line_index := 0
 var dialogue_cue := "message"
 var dialogue_done: Callable
+## The open transmission's text. A line longer than its box scrolls inside it;
+## a controller reads the rest with the D-pad / arrows, the left stick or the
+## right stick.
+var dialogue_body: RichTextLabel
+## The sticks' last readings, and the repeat clock for a held direction.
+var dialogue_stick := 0.0
+var dialogue_stick_left := 0.0
+var dialogue_hold_direction := 0
+var dialogue_hold_time := 0.0
+const DIALOGUE_STICK_DEADZONE := .18
+const DIALOGUE_STICK_SPEED := 650.0
+const DIALOGUE_HOLD_DELAY := .32
+const DIALOGUE_HOLD_REPEAT := .09
 const SettingsMenu = preload("res://native/presentation/settings_menu.gd")
 const FocusMap = preload("res://native/presentation/focus_map.gd")
 var key_bindings: Dictionary = SettingsMenu.DEFAULT_KEYS.duplicate()
@@ -207,6 +220,15 @@ var map_title: Label
 var map_slice
 var map_showcase: VBoxContainer
 var map_picker: OptionButton
+## The station/species card toggle. It sits in the actions row, which the pad
+## cannot walk to from the chart, so Y (and B) reaches it without leaving the
+## zone.
+var chart_species_button: Button
+## The card below the side view: a focus stage of its own, so a pad can read
+## a long species list and reach its range dropdown.
+var chart_card: PanelContainer
+var chart_card_scroll: ScrollContainer
+var chart_habitat_picker: OptionButton
 var map_destination := 0
 ## Where the chart's Back goes when another page opened it (a board offer's
 ## Check location), instead of the station or flight.
@@ -815,6 +837,7 @@ func close_page() -> void:
 	dive_audio.set_context("",session!=null and session.docked)
 	view.gate_preview=false;Map.preview_mission=null
 	touch_scroll.scroll=null;touch_scroll.gesture_control=null;touch_scroll.release()
+	dialogue_body=null;dialogue_stick=0.0;dialogue_stick_left=0.0;dialogue_hold_direction=0;dialogue_hold_time=0.0
 	page=""; overlay.hide();get_viewport().gui_release_focus();
 	if is_instance_valid(settings_panel): settings_panel.hide()
 	# A notice given while the menu was up sat beside the menu; with the menu
@@ -992,6 +1015,7 @@ func flight_frame(delta: float) -> void:
 	fullscreen_button.place(page=="pause")
 	dive_audio.set_context(page,session.docked)
 	advance_transit_view(delta)
+	if page=="dialogue":dialogue_scroll_frame(delta)
 	var departure_shot: bool=page=="departure" or view.transit_progress>=0 or view.departure_progress>=0
 	if world.region!=null:
 		world.region.pressure_hold=departure_shot
@@ -1325,6 +1349,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode==KEY_ESCAPE:
+			if page in ["map","stream"] and chart_card_active():
+				if is_instance_valid(chart_habitat_picker) and chart_habitat_picker.get_popup().visible:chart_habitat_picker.get_popup().hide()
+				else:map_slice.grab_focus()
+				return
 			if page in ["dialogue","freeze","settings"]: return
 			if page.is_empty(): show_pause()
 			else: dock_back()
@@ -1373,11 +1401,13 @@ func controller_connection(device: int, connected: bool) -> void:
 	if not connected and is_instance_valid(map_widget):map_widget.release_cursor_device(device)
 	if not connected and controller.device==device:
 		controller.reset();controller.device=-1
+		dialogue_stick=0.0;dialogue_stick_left=0.0
 		if session!=null and page.is_empty():show_pause()
 func _notification(what: int) -> void:
 	if what in [NOTIFICATION_APPLICATION_FOCUS_OUT,NOTIFICATION_APPLICATION_PAUSED]:
 		demo_weapon_bar.release_contacts()
 		controller.reset();touch.reset();touch.release_contacts();mouse_steer=Vector2.ZERO
+		dialogue_stick=0.0;dialogue_stick_left=0.0
 		if session!=null and page.is_empty():show_pause()
 	if what==NOTIFICATION_WM_GO_BACK_REQUEST and session!=null and not preload("res://native/presentation/reconstruction_dialog.gd").is_open():touch_action("menu")
 func cinematic_skip_requested(event: InputEvent) -> bool:
@@ -1411,6 +1441,9 @@ func _input(event: InputEvent) -> void:
 		if page in ["departure","opening"]:get_viewport().set_input_as_handled();return
 	controller.accept(event)
 	if chart_input(event):get_viewport().set_input_as_handled();return
+	# Reading a long transmission must not move focus off its buttons or skip
+	# the text: the D-pad and the right stick scroll the text itself.
+	if dialogue_scroll_input(event):get_viewport().set_input_as_handled();return
 	# A camera button pressed in a menu is not a tap in flight when let go.
 	if event is InputEventJoypadButton and event.pressed and event.button_index==controller.look_button() and not page.is_empty():controller.look_hold_used=true
 	if event is InputEventMouseButton and not event.pressed:
@@ -1423,6 +1456,11 @@ func _input(event: InputEvent) -> void:
 		elif event is InputEventKey and event.pressed and not event.echo and event.physical_keycode==key_bindings.harpoon:weapon_presses.hook=true
 	if touch.handle(event):get_viewport().set_input_as_handled();return
 	if page=="transit":return
+	if event is InputEventJoypadButton and event.pressed and event.button_index in [JOY_BUTTON_LEFT_SHOULDER,JOY_BUTTON_RIGHT_SHOULDER]:
+		if page=="ship_status" and ship_status_from_equipment:
+			switch_equipment_tab(-1 if event.button_index==JOY_BUTTON_LEFT_SHOULDER else 1);get_viewport().set_input_as_handled();return
+		if page=="market" and market_category=="equipment":
+			switch_equipment_tab(-1 if event.button_index==JOY_BUTTON_LEFT_SHOULDER else 1);get_viewport().set_input_as_handled();return
 	if page=="market" and market_category in ["trade","manufacture"] and event is InputEventJoypadButton and event.pressed and event.button_index in [JOY_BUTTON_LEFT_SHOULDER,JOY_BUTTON_RIGHT_SHOULDER]:
 		switch_goods_tab("trade" if event.button_index==JOY_BUTTON_LEFT_SHOULDER else "manufacture");get_viewport().set_input_as_handled();return
 	if page=="map" and event is InputEventJoypadButton and event.pressed and event.button_index in [JOY_BUTTON_LEFT_SHOULDER,JOY_BUTTON_RIGHT_SHOULDER] and is_instance_valid(map_slice):
@@ -1778,8 +1816,10 @@ func autonavigate_from_journal(destination: int, back: Callable=Callable()) -> v
 	else:notice(world.message)
 ## Where Back leaves the ship page for: the hub that opened it.
 var ship_status_back := Callable()
-func show_ship_status(back: Callable=Callable()) -> void:
-	ship_status_back=back
+## True while the ship page is the third stage of the equipment shop's tabs.
+var ship_status_from_equipment := false
+func show_ship_status(back: Callable=Callable(), from_equipment := false) -> void:
+	ship_status_back=back;ship_status_from_equipment=from_equipment
 	open_page(tr("Ship and cargo"),"ship_status")
 	var ship=session.ship
 	var palette := colours()
@@ -2551,6 +2591,7 @@ func dialogue_page() -> void:
 	var own_line: bool=lines[line_index].get("speaker","")==session.name
 	art_image(imported_art.portrait(session.face_layers if own_line else lines[line_index].get("portrait",[]),session.face_photo if own_line else ""),transmission,112)
 	var body := RichTextLabel.new();body.custom_minimum_size=Vector2(0,92);body.size_flags_horizontal=Control.SIZE_EXPAND_FILL;body.size_flags_vertical=Control.SIZE_EXPAND_FILL;body.add_theme_font_size_override("normal_font_size",18);body.add_theme_color_override("default_color",Color("c9ded5"));transmission.add_child(body)
+	dialogue_body=body;dialogue_stick=0.0;dialogue_stick_left=0.0;dialogue_hold_direction=0;dialogue_hold_time=0.0
 	var line_text: String=str(lines[line_index].get("text",""))
 	if lines[line_index].has("text_id"):line_text=keyed_text(int(lines[line_index].text_id))
 	money_text(body,line_text)
@@ -2569,6 +2610,97 @@ func dialogue_page() -> void:
 	focus_if_visible.call_deferred(next)
 func focus_if_visible(control) -> void:
 	if is_instance_valid(control) and control.is_inside_tree() and control.is_visible_in_tree(): control.grab_focus()
+func dialogue_scrollable() -> bool:
+	if not is_instance_valid(dialogue_body) or not dialogue_body.is_visible_in_tree():return false
+	var bar:=dialogue_body.get_v_scroll_bar()
+	return bar.max_value>bar.page+.5
+func dialogue_scroll_step(direction: int) -> void:
+	"""One line of the transmission, from a digital press or repeat."""
+	if direction==0 or not is_instance_valid(dialogue_body):return
+	var bar:=dialogue_body.get_v_scroll_bar()
+	var line:=22.0
+	var font:=dialogue_body.get_theme_font("normal_font")
+	if font!=null:line=font.get_height(dialogue_body.get_theme_font_size("normal_font_size"))+2.0
+	bar.value=clampf(bar.value+direction*line,0.0,maxf(0.0,bar.max_value-bar.page))
+func dialogue_scroll_page(direction: int) -> void:
+	if direction==0 or not is_instance_valid(dialogue_body):return
+	var bar:=dialogue_body.get_v_scroll_bar()
+	bar.value=clampf(bar.value+direction*bar.page*.85,0.0,maxf(0.0,bar.max_value-bar.page))
+func dialogue_scroll_input(event: InputEvent) -> bool:
+	"""Either stick scrolls the transmission continuously; the D-pad and arrow
+	keys step through it and repeat while held. Consuming these keeps focus
+	navigation from moving off Back / Continue instead of reading."""
+	if page!="dialogue" or not is_instance_valid(dialogue_body):return false
+	if event is InputEventJoypadMotion:
+		if event.axis==JOY_AXIS_RIGHT_Y:dialogue_stick=event.axis_value
+		elif event.axis==JOY_AXIS_LEFT_Y:dialogue_stick_left=event.axis_value
+		else:return false
+		return dialogue_scrollable()
+	if not dialogue_scrollable():return false
+	if event is InputEventJoypadButton:
+		var button_step: int=-1 if event.button_index==JOY_BUTTON_DPAD_UP else (1 if event.button_index==JOY_BUTTON_DPAD_DOWN else 0)
+		if button_step==0:return false
+		if event.pressed:
+			dialogue_hold_direction=button_step;dialogue_hold_time=-DIALOGUE_HOLD_DELAY
+			dialogue_scroll_step(button_step)
+		elif dialogue_hold_direction==button_step:
+			dialogue_hold_direction=0;dialogue_hold_time=0.0
+		return true
+	if event is InputEventAction:
+		var action_step: int=-1 if event.action=="ui_up" else (1 if event.action=="ui_down" else 0)
+		if action_step==0:
+			if event.pressed and event.action=="ui_page_up":dialogue_scroll_page(-1)
+			elif event.pressed and event.action=="ui_page_down":dialogue_scroll_page(1)
+			else:return false
+		elif event.pressed:
+			dialogue_hold_direction=action_step;dialogue_hold_time=-DIALOGUE_HOLD_DELAY
+			dialogue_scroll_step(action_step)
+		elif dialogue_hold_direction==action_step:
+			dialogue_hold_direction=0;dialogue_hold_time=0.0
+		return true
+	if event is InputEventKey:
+		if event.keycode==KEY_PAGEUP:
+			if event.pressed and not event.echo:dialogue_scroll_page(-1)
+			return true
+		if event.keycode==KEY_PAGEDOWN:
+			if event.pressed and not event.echo:dialogue_scroll_page(1)
+			return true
+		if event.keycode==KEY_HOME or event.keycode==KEY_END:
+			if event.pressed and not event.echo:
+				var bar:=dialogue_body.get_v_scroll_bar()
+				bar.value=0.0 if event.keycode==KEY_HOME else maxf(0.0,bar.max_value-bar.page)
+			return true
+		var key_step:=0
+		if event.is_action_pressed("ui_up",true):key_step=-1
+		elif event.is_action_pressed("ui_down",true):key_step=1
+		if key_step==0:return false
+		if event.pressed and not event.echo:
+			dialogue_hold_direction=key_step;dialogue_hold_time=-DIALOGUE_HOLD_DELAY
+			dialogue_scroll_step(key_step)
+		elif not event.pressed and dialogue_hold_direction==key_step:
+			dialogue_hold_direction=0;dialogue_hold_time=0.0
+		return true
+	return false
+func dialogue_scroll_frame(delta: float) -> void:
+	if not dialogue_scrollable():return
+	var bar:=dialogue_body.get_v_scroll_bar()
+	var bottom:=maxf(0.0,bar.max_value-bar.page)
+	var stick:=dialogue_stick if absf(dialogue_stick)>=absf(dialogue_stick_left) else dialogue_stick_left
+	if absf(stick)>DIALOGUE_STICK_DEADZONE:
+		var strength:=clampf((absf(stick)-DIALOGUE_STICK_DEADZONE)/(1.0-DIALOGUE_STICK_DEADZONE),0.0,1.0)
+		bar.value=clampf(bar.value+signf(stick)*strength*DIALOGUE_STICK_SPEED*delta,0.0,bottom)
+	var held:=0
+	if Input.is_action_pressed("ui_up"):held-=1
+	if Input.is_action_pressed("ui_down"):held+=1
+	if held==0:
+		dialogue_hold_direction=0;dialogue_hold_time=0.0;return
+	if held!=dialogue_hold_direction:
+		dialogue_hold_direction=held;dialogue_hold_time=-DIALOGUE_HOLD_DELAY
+		return
+	dialogue_hold_time+=delta
+	while dialogue_hold_time>=DIALOGUE_HOLD_REPEAT:
+		dialogue_hold_time-=DIALOGUE_HOLD_REPEAT
+		dialogue_scroll_step(held)
 ## How long a death, a failure or a finished encounter waits for the
 ## explosion that caused it: past the flash, into the falling debris.
 const AFTERMATH_MS := 2800
@@ -2709,6 +2841,7 @@ func trade_amount(station: Dictionary, item, buying: bool, count: int) -> void:
 	if moved<1: notice(tr("Insufficient credits, cargo space or stock.")); return
 	notice(Coin.coins((tr("Bought %d t of %s for %d cr") if buying else tr("Sold %d t of %s for %d cr"))%[moved,item_name(item.id),absi(session.credits-before)]))
 func show_market(kind: String, reset: bool=false) -> void:
+	if kind=="equipment":ship_status_from_equipment=false
 	if reset: equipment_tab=0;market_floor_kind=""
 	# The Workshop opens on what the hold can make; Cargo keeps the good
 	# picked, which after a Make is the product, ready to sell.
@@ -2838,7 +2971,7 @@ func show_map(autopilot_only: bool=false) -> void:
 	for station in session.stations: picker.add_item(station.name,station.id)
 	picker.selected=map_destination; picker.item_selected.connect(func(index): select_station(picker.get_item_id(index))); actions.add_child(picker)
 	species_toggle(actions,func():
-		if not map_unchosen:select_station(map_destination))
+		if not map_unchosen:select_station(map_destination,false))
 	var gap := Control.new(); gap.size_flags_horizontal=Control.SIZE_EXPAND_FILL; actions.add_child(gap)
 	if world.encounter_navigation_point()!=null:
 		bar_button(tr("Encounter waypoint"),func():
@@ -2862,7 +2995,10 @@ var map_stick_moving := false
 func chart_input(event: InputEvent) -> bool:
 	"""The chart has two keyboard stages: move the zone, then pick an exit.
 	Tab still reaches search, the station list and the explicit route actions."""
-	if page not in ["map","stream"] or not is_instance_valid(map_widget) or not is_instance_valid(map_slice):return false
+	if page not in ["map","stream"]:return false
+	if chart_shortcuts(event):return true
+	if not is_instance_valid(map_widget) or not is_instance_valid(map_slice):return false
+	if chart_card_active():return chart_card_input(event)
 	var focused := get_viewport().gui_get_focus_owner()
 	if focused!=map_widget and focused!=map_slice:return false
 	# Digital directions are sampled together each frame. Consume both press
@@ -2881,7 +3017,13 @@ func chart_input(event: InputEvent) -> bool:
 	elif event.is_action_pressed("ui_up",true):direction=Vector2.UP
 	elif event.is_action_pressed("ui_down",true):direction=Vector2.DOWN
 	if direction!=Vector2.ZERO:
-		if station_mode:map_slice.step(-1 if direction.x<0 or direction.y<0 else 1)
+		if station_mode:
+			# Left and right step through the side view. A pad's Down moves
+			# focus to the station card below it; the keyboard keeps all four
+			# arrows on the station cycle.
+			if direction.x!=0:map_slice.step(-1 if direction.x<0 else 1);return true
+			if event is InputEventJoypadButton and direction.y>0:return false
+			map_slice.step(-1 if direction.y<0 else 1);return true
 		return true
 	var fire: bool=event is InputEventKey and event.physical_keycode==key_bindings.fire
 	if event.is_action_pressed("ui_accept") or fire:
@@ -2897,6 +3039,71 @@ func chart_input(event: InputEvent) -> bool:
 		else:autonavigate_from_journal(map_destination,func():show_map(atlas_autopilot_only))
 		return true
 	return false
+func chart_shortcuts(event: InputEvent) -> bool:
+	"""X reaches the chart's area and Y swaps the station / species card, so
+	the pad does not have to walk focus through the actions row. N and B do the
+	same from the keyboard. A search field keeps its own keys."""
+	if page not in ["map","stream"]:return false
+	if event is InputEventKey:
+		if not event.pressed or event.echo:return false
+		if get_viewport().gui_get_focus_owner() is LineEdit:return false
+	if event is InputEventJoypadButton:
+		if not event.pressed:return false
+		if event.button_index==JOY_BUTTON_Y:toggle_chart_species();return true
+		if event.button_index==JOY_BUTTON_X:chart_select_area();return true
+		return false
+	if event is InputEventKey:
+		if event.physical_keycode==KEY_B:toggle_chart_species();return true
+		if event.physical_keycode==KEY_N:chart_select_area();return true
+	return false
+func toggle_chart_species() -> void:
+	if is_instance_valid(chart_species_button) and chart_species_button.is_visible_in_tree():chart_species_button.pressed.emit()
+func chart_select_area() -> void:
+	"""The area stage of the chart, or back to it from the side view, without
+	going through the station list first."""
+	if not is_instance_valid(map_widget) or not is_instance_valid(map_slice):return
+	if not map_widget.has_focus():
+		map_widget.grab_focus();return
+	var ids:=zone_stations(map_widget.lens_center)
+	if ids.is_empty():notice(zone_prompt(map_widget.lens_center)[1]);return
+	map_stick_moving=false
+	map_slice.choose(map_slice.selected_id if map_slice.selected_id in ids else ids[0])
+	map_slice.grab_focus()
+func chart_card_active() -> bool:
+	if not is_instance_valid(chart_card):return false
+	if is_instance_valid(chart_habitat_picker) and chart_habitat_picker.get_popup().visible:return true
+	var focused:=get_viewport().gui_get_focus_owner()
+	return focused!=null and (focused==chart_card or chart_card.is_ancestor_of(focused))
+func chart_card_input(event: InputEvent) -> bool:
+	"""The card below the side view: up and down read a long species list,
+	Enter opens its range list, and B goes back to the stations."""
+	if event is InputEventJoypadMotion:return true
+	if is_instance_valid(chart_habitat_picker) and chart_habitat_picker.get_popup().visible:
+		var popup:=chart_habitat_picker.get_popup()
+		if event.is_action_pressed("ui_cancel"):
+			popup.hide();return true
+		# Drive the range list ourselves rather than relying on PopupMenu's
+		# stock navigation, which neither wraps nor always scrolls the row.
+		var step: int=-1 if event.is_action_pressed("ui_up",true) else (1 if event.is_action_pressed("ui_down",true) else 0)
+		if step!=0:
+			var count:=popup.item_count
+			var focused:=popup.get_focused_item()
+			if focused<0:focused=0 if step<0 else -1
+			var next:=posmod(focused+step,count)
+			popup.set_focused_item(next);popup.scroll_to_item(next);return true
+		return false
+	if event.is_action_pressed("ui_cancel"):
+		map_slice.grab_focus();return true
+	if event.is_action_pressed("ui_accept"):
+		if is_instance_valid(chart_habitat_picker):chart_habitat_picker.show_popup()
+		return true
+	if is_instance_valid(chart_card_scroll):
+		var step:=maxi(24,int(chart_card_scroll.get_v_scroll_bar().page*.18))
+		if event.is_action_pressed("ui_up",true):
+			chart_card_scroll.scroll_vertical=maxi(0,chart_card_scroll.scroll_vertical-step);return true
+		if event.is_action_pressed("ui_down",true):
+			chart_card_scroll.scroll_vertical+=step;return true
+	return false
 func pad_axis(axis: int) -> float:
 	return float(controller.axes.get(axis,0.0))
 func map_pad(delta: float) -> void:
@@ -2904,7 +3111,13 @@ func map_pad(delta: float) -> void:
 	direction keys do, pans the chart with the right and zooms on the
 	triggers about the zone, whatever holds focus. The D-pad follows the
 	focused chart stage, or moves between other controls. A zone walked
-	towards the edge takes the chart with it."""
+	towards the edge takes the chart with it. On the station card the sticks
+	read its species list instead."""
+	if chart_card_active():
+		if is_instance_valid(chart_card_scroll):
+			var tilt:=clampf(controller.stick().y+controller.stick(JOY_AXIS_RIGHT_X,JOY_AXIS_RIGHT_Y).y,-1,1)
+			if absf(tilt)>.01:chart_card_scroll.scroll_vertical+=int(tilt*650.0*delta)
+		return
 	if not is_instance_valid(map_widget) or map_widget.lens_radius<=0: return
 	var stick: Vector2=controller.stick()
 	if map_widget.has_focus():stick=(stick+map_widget.cursor_direction()).limit_length(1.0)
@@ -2987,10 +3200,16 @@ func station_chart(selection: int) -> HFlowContainer:
 	var card := PanelContainer.new(); card.add_theme_stylebox_override("panel",chart_panel()); card.size_flags_vertical=Control.SIZE_EXPAND_FILL; side.add_child(card)
 	# Short of rows, the side view gives up more of the column than the card.
 	if compact: card.size_flags_stretch_ratio=1.8
+	chart_card=card;chart_card.focus_mode=Control.FOCUS_ALL
 	# The card scrolls on its own, so a long warning or the species list
 	# shortens nothing but itself instead of pushing the key and the actions
 	# below the page's foot.
 	var card_scroll := ScrollContainer.new(); card_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED; card.add_child(card_scroll)
+	chart_card_scroll=card_scroll
+	card.focus_entered.connect(func():card.add_theme_stylebox_override("panel",chart_panel(Color("e5ae63")));chart_legend())
+	card.focus_exited.connect(func():card.add_theme_stylebox_override("panel",chart_panel());chart_legend())
+	map_slice.set_focus_neighbor(SIDE_BOTTOM,map_slice.get_path_to(card))
+	card.set_focus_neighbor(SIDE_TOP,card.get_path_to(map_slice))
 	var row := HBoxContainer.new(); row.add_theme_constant_override("separation",12); row.size_flags_horizontal=Control.SIZE_EXPAND_FILL; row.size_flags_vertical=Control.SIZE_EXPAND_FILL; card_scroll.add_child(row)
 	var facts := VBoxContainer.new(); facts.custom_minimum_size.x=190 if compact else 230; facts.size_flags_horizontal=Control.SIZE_FILL; facts.size_flags_vertical=Control.SIZE_SHRINK_BEGIN; facts.add_theme_constant_override("separation",2); row.add_child(facts)
 	map_title=label("",20 if compact else 24,facts); map_title.modulate=Color("eef6ff")
@@ -3008,7 +3227,7 @@ func station_chart(selection: int) -> HFlowContainer:
 		# Its own line, wrapping, so a narrow window does not widen the chart.
 		var gestures := label(map_widget.tooltip_text,13,legend); gestures.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART; gestures.modulate=Color("7f96ad")
 		if controller.device>=0 or not Input.get_connected_joypads().is_empty():
-			gestures.text=tr("Pad: left stick moves the zone · right stick pans · LB / RB station · LT / RT zoom on the zone")
+			gestures.text=tr("Pad: left stick moves the zone · right stick pans · LB / RB station · LT / RT zoom on the zone")+"  ·  Y / %s  %s / %s  ·  X / %s  %s"%[OS.get_keycode_string(KEY_B),tr("Station"),tr("Species"),OS.get_keycode_string(KEY_N),tr("Select area")]
 	# A flow, so a narrow window wraps the actions onto a second row instead
 	# of pushing the whole chart off the side.
 	var actions := HFlowContainer.new(); actions.add_theme_constant_override("h_separation",10); actions.add_theme_constant_override("v_separation",8)
@@ -3021,16 +3240,17 @@ func station_chart(selection: int) -> HFlowContainer:
 func chart_legend() -> void:
 	if page not in ["map","stream"]:return
 	var station_mode: bool=is_instance_valid(map_slice) and map_slice.has_focus()
+	var card_mode: bool=is_instance_valid(chart_card) and chart_card.has_focus()
 	if is_instance_valid(map_widget) and (station_mode or map_widget.has_focus()):map_widget.select_area(station_mode)
 	var legend:=overlay.find_child("KeyLegend",true,false)
 	if legend==null:return
 	var entries: Array=legend.get_children()
-	entries[1].text=tr("Move zone") if station_mode else tr("Back")
-	entries[3].text=tr("Choose station") if station_mode else tr("Move zone")
+	entries[1].text=tr("Move zone") if station_mode and not card_mode else tr("Back")
+	entries[3].text=tr("Navigate") if card_mode else (tr("Choose station") if station_mode else tr("Move zone"))
 	entries[4].text=OS.get_keycode_string(key_bindings.fire)+" / Enter / A"
-	entries[5].text=tr("Set destination") if station_mode else tr("Select area")
-func chart_panel() -> StyleBoxFlat:
-	var style := StyleBoxFlat.new(); style.bg_color=Color("071631cc"); style.border_color=Color("2f6fa8"); style.set_border_width_all(1); style.set_content_margin_all(10)
+	entries[5].text=tr("Range on chart") if card_mode else (tr("Set destination") if station_mode else tr("Select area"))
+func chart_panel(accent := Color("2f6fa8")) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new(); style.bg_color=Color("071631cc"); style.border_color=accent; style.set_border_width_all(1); style.set_content_margin_all(10)
 	return style
 func shorten_chart_actions(actions: HFlowContainer, search: LineEdit, picker: OptionButton) -> void:
 	"""Switches the chart's actions to their short labels once the full ones
@@ -3051,12 +3271,14 @@ func species_toggle(parent: Node, refresh: Callable) -> Button:
 	"""Swaps the card between the station and the species living there, and
 	keeps the choice for the next chart."""
 	var toggle := bar_button("",func(): pass,parent)
+	chart_species_button=toggle
 	toggle.text=tr("Station") if stream_species else tr("Species")
 	toggle.pressed.connect(func(): stream_species=not stream_species; toggle.text=tr("Station") if stream_species else tr("Species"); refresh.call())
 	return toggle
 func show_station_card(id: int, facts: String, empty_title: String=tr("No exits")) -> void:
 	map_title.text=session.stations[id].name if id>=0 else empty_title
 	map_info.text=facts
+	chart_habitat_picker=null
 	for child in map_showcase.get_children(): map_showcase.remove_child(child); child.queue_free()
 	if id<0: return
 	if stream_species: show_habitat(id,map_showcase); return
@@ -3165,9 +3387,9 @@ func station_figures(id: int) -> Dictionary:
 func tech_text(id: int) -> String:
 	# The original reads the tech level only for a station already visited.
 	return str(session.stations[id].tech) if session.discovered[id] or id==session.station_id else "?"
-func select_station(id: int) -> void:
+func select_station(id: int, recenter := true) -> void:
 	map_destination=id;map_unchosen=false
-	follow_zone(id)
+	if recenter:follow_zone(id)
 	map_picker.select(id)
 	if is_instance_valid(map_route_button):map_route_button.disabled=false
 	var denial: String = world.stream_denial(id)
@@ -3726,7 +3948,7 @@ func habitat_picker(parent: Node) -> void:
 	# a letter a line next to a long species name.
 	var line := VBoxContainer.new();line.add_theme_constant_override("separation",4);parent.add_child(line)
 	label(tr("Range on chart"),13,line).modulate=Color("93b5aa")
-	var picker := OptionButton.new();StationTheme.style_option(picker,golden(),touch.enabled());line.add_child(picker)
+	var picker := OptionButton.new();chart_habitat_picker=picker;StationTheme.style_option(picker,golden(),touch.enabled());line.add_child(picker)
 	# The pictures are the original's full item art; at that size the button
 	# grew taller than the card.
 	picker.add_theme_constant_override("icon_max_width",34);picker.clip_text=true
@@ -3848,7 +4070,7 @@ func equipment_browser(station: Dictionary, ships: bool=false) -> void:
 	if not ships:
 		# The ship being outfitted, its free slots and its hold.
 		# The ship line opens the ship page, and Back from there returns here.
-		var holder := button("",func():show_ship_status(func():show_market("equipment")),ship_strip if is_instance_valid(ship_strip) else column)
+		var holder := button("",func():show_ship_status(func():show_market("equipment"),true),ship_strip if is_instance_valid(ship_strip) else column)
 		holder.name="ShipLine";holder.accessibility_name=content.ship_name(session.ship.id);holder.tooltip_text=tr("Ship and cargo")
 		holder.custom_minimum_size.y=52 if ui.size.y<700 else 56
 		var strip := HBoxContainer.new();strip.add_theme_constant_override("separation",16);holder.add_child(strip)
@@ -4027,6 +4249,16 @@ func trade_arrow(key: String, icon: String, name: String, disabled: bool, action
 	return arrow
 func switch_goods_tab(target: String) -> void:
 	if market_category!=target:show_market(target)
+func switch_equipment_tab(step: int) -> void:
+	"""LB/RB walk Shop, Ship equipment and the ship page as one three-stage
+	tab row. The ship page keeps the shop tab that opened it for Back."""
+	if page=="ship_status" and ship_status_from_equipment:
+		equipment_tab=1 if step<0 else 0
+		market_selection=0;list_offsets.clear();show_market("equipment");return
+	var target:=equipment_tab+step
+	if target<0 or target>1:
+		show_ship_status(func():show_market("equipment"),true);return
+	equipment_tab=target;market_selection=0;list_offsets.clear();show_market("equipment")
 func goods_browser(station: Dictionary, manufacturing: bool=false) -> void:
 	var kind: String="manufacture" if manufacturing else "trade"
 	var palette := colours()

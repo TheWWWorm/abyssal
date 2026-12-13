@@ -105,6 +105,9 @@ var depth_rect := Rect2()
 const DEPTH_LABEL := 50.0
 const HOLD := ["guns","hook","boost","throttle"]
 const ROUND := ["menu","map","time","autopilot","dock","boost","hook","guns"]
+## Android turns the volume rocker into key events. They belong to the system,
+## not to the game's choice of touch or keyboard interface.
+const SYSTEM_KEYS := [KEY_VOLUMEUP,KEY_VOLUMEDOWN]
 const LABELS := {"guns":"GUNS","hook":"HOOK","boost":"BOOST","throttle":"THROTTLE","dock":"DOCK","map":"MAP","autopilot":"ROUTE","time":"TIME","menu":"PAUSE"}
 func labels() -> Dictionary:
 	"""LABELS in the engine's language."""
@@ -129,6 +132,7 @@ static func record_input(event: InputEvent, deadzone: float=.18) -> void:
 		last_touch_ms=Time.get_ticks_msec()
 		touch_contacts[event.index]=true;last_input="touch"
 	elif event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode in SYSTEM_KEYS or event.physical_keycode in SYSTEM_KEYS:return
 		last_input="keyboard"
 	elif (event is InputEventMouseButton and event.pressed) or (event is InputEventMouseMotion and not event.relative.is_zero_approx()):
 		# A browser's synthetic mouse event need not use Godot's emulation ID.
