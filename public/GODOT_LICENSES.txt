@@ -99,10 +99,9 @@ Files: modules/lightmapper_rd/lm_compute.glsl
 
 The Android Open Source Project
 
-2008-2016, The Android Open Source Project
-2002, Google, Inc.
+2016-2020, The Android Open Source Project
 License: Apache-2.0
-Files: platform/android/java/editor/src/main/java/com/android/*, platform/android/java/lib/src/main/aidl/com/android/*, platform/android/java/lib/src/main/res/layout/status_bar_ongoing_event_progress_bar.xml, platform/android/java/lib/src/main/java/com/google/android/*
+Files: platform/android/java/editor/src/main/java/com/android/*
 
 ProcessPhoenix
 
@@ -117,6 +116,12 @@ Robert Penner's Easing Functions
 2007-2014, Juan Linietsky, Ariel Manzur
 License: Expat
 Files: scene/animation/easing_equations.h
+
+CozyCubeGames' trail and lines plugin
+
+2024, CozyCubeGames
+License: Expat
+Files: scene/3d/trail_3d.cpp, scene/3d/trail_3d.h
 
 NVidia's FXAA 3.11, simplified by Simon Rodriguez
 
@@ -210,7 +215,7 @@ Files: thirdparty/cvtt/*
 
 D3D12 Memory Allocator
 
-2019-2022 Advanced Micro Devices, Inc.
+2019-2026, Advanced Micro Devices, Inc.
 License: Expat
 Files: thirdparty/d3d12ma/*
 
@@ -246,7 +251,7 @@ Files: thirdparty/enet/*
 
 etcpak
 
-2013-2022, Bartosz Taudul
+2013-2026, Bartosz Taudul
 License: BSD-3-clause
 Files: thirdparty/etcpak/*
 
@@ -288,7 +293,7 @@ Files: thirdparty/fonts/Vazirmatn*.woff2
 
 The FreeType Project
 
-1996-2025, David Turner, Robert Wilhelm, and Werner Lemberg.
+1996-2026, David Turner, Robert Wilhelm, and Werner Lemberg.
 License: FTL
 Files: thirdparty/freetype/*
 
@@ -350,7 +355,7 @@ Files: thirdparty/harfbuzz/*
 
 International Components for Unicode
 
-2016-2024, Unicode, Inc.
+1991-2026, Unicode, Inc.
 License: Unicode
 Files: thirdparty/icu4c/*
 
@@ -381,7 +386,7 @@ OggVorbis
 License: BSD-3-clause
 Files: thirdparty/libogg/*
 
-2002-2015, Xiph.org Foundation
+2002-2020, Xiph.org Foundation
 License: BSD-3-clause
 Files: thirdparty/libvorbis/*
 
@@ -409,7 +414,7 @@ Files: thirdparty/libwebp/*
 
 Manifold
 
-2020-2025, The Manifold Authors
+2020-2026, The Manifold Authors
 License: Apache-2.0
 Files: thirdparty/manifold/*
 
@@ -454,7 +459,7 @@ Files: thirdparty/minizip/*
 bcdec
 
 2022, Sergii Kudlai
-License: Expat
+License: Unlicense or Expat
 Files: thirdparty/misc/bcdec.h
 
 Fast Filtering of Reflection Probes
@@ -480,12 +485,6 @@ libjingle
 2012-2013, Google Inc.
 License: BSD-3-clause
 Files: thirdparty/misc/ifaddrs-android.cc, thirdparty/misc/ifaddrs-android.h
-
-Tangent Space Normal Maps implementation
-
-2011, Morten S. Mikkelsen
-License: Zlib
-Files: thirdparty/misc/mikktspace.c, thirdparty/misc/mikktspace.h
 
 NVIDIA NVAPI (minimal excerpt)
 
@@ -553,18 +552,31 @@ Multi-channel signed distance field generator
 License: Expat
 Files: thirdparty/msdfgen/*
 
+OffsetAllocator
+
+2023, Sebastian Aaltonen
+License: Expat
+Files: thirdparty/offset_allocator/*
+
 OpenXR Loader
 
-2020-2025, The Khronos Group Inc.
+2020-2026, The Khronos Group Inc.
 License: Apache-2.0
 Files: thirdparty/openxr/*
 
 PCRE2
 
-1997-2024, University of Cambridge
+1997-2007, University of Cambridge
+2007-2024, Philip Hazel
 2009-2024, Zoltan Herczeg
 License: BSD-3-clause
 Files: thirdparty/pcre2/*
+
+re-spirv
+
+2024, renderbag and contributors
+License: Expat
+Files: thirdparty/re-spirv/*
 
 Recast
 
@@ -580,7 +592,7 @@ Files: thirdparty/rvo2/*
 
 SDL
 
-1997-2025, Sam Lantinga
+1997-2026, Sam Lantinga
 License: Zlib
 Files: thirdparty/sdl/*
 
@@ -2329,39 +2341,45 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE.
 
 
 Unicode
-COPYRIGHT AND PERMISSION NOTICE (ICU 58 and later)
+UNICODE LICENSE V3
 
-Copyright (C) 1991-2020 Unicode, Inc. All rights reserved.
-Distributed under the Terms of Use in https://www.unicode.org/copyright.html.
+COPYRIGHT AND PERMISSION NOTICE
 
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of the Unicode data files and any associated documentation
-(the "Data Files") or Unicode software and any associated documentation
-(the "Software") to deal in the Data Files or Software
-without restriction, including without limitation the rights to use,
-copy, modify, merge, publish, distribute, and/or sell copies of
-the Data Files or Software, and to permit persons to whom the Data Files
-or Software are furnished to do so, provided that either
-(a) this copyright and permission notice appear with all copies
-of the Data Files or Software, or
-(b) this copyright and permission notice appear in associated
-Documentation.
+Copyright Â© 1991-2026 Unicode, Inc.
 
-THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
-WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-NONINFRINGEMENT OF THIRD PARTY RIGHTS.
-IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS
-NOTICE BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL
-DAMAGES, OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE,
-DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
-TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
-PERFORMANCE OF THE DATA FILES OR SOFTWARE.
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
 
-Except as contained in this notice, the name of a copyright holder
-shall not be used in advertising or otherwise to promote the sale,
-use or other dealings in these Data Files or Software without prior
-written authorization of the copyright holder.
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
 
 
 
