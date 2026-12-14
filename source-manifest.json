@@ -498,6 +498,7 @@
     "tools/prepare_web_host.py",
     "tools/reference_classes.py",
     "tools/run.py",
+    "tools/generate_local_voices.py",
     "tools/master_local_mai_voice.py",
     "tools/stamp_local_voice_pack.gd",
     "tools/serve_web.py",

@@ -93,10 +93,9 @@ Native desktop builds can read a private English voice pack named `voices-en-v2`
 
 To generate your own pack, first import your English JAR. Outside the source tree, run the baker against that cache with local Qwen3-TTS 1.7B VoiceDesign and Base models. The baker uses Python with Qwen TTS, CUDA PyTorch, NumPy, SoundFile, and optionally FFmpeg (recommended on Windows). The released engine does not require these tools.
 
-    python tools/bake_local_english_voice.py PATH_TO_ENGLISH_CACHE PATH_TO_VOICE_DESIGN --clone-model PATH_TO_BASE --batch 4 --ffmpeg PATH_TO_FFMPEG
-    godot --headless --path game --script /absolute/path/to/tools/stamp_local_voice_pack.gd -- PATH_TO_ENGLISH_CACHE PATH_TO_ENGLISH_CACHE/voices-en-v2
+    python tools/generate_local_voices.py PATH_TO_ENGLISH_CACHE PATH_TO_VOICE_DESIGN PATH_TO_BASE --ffmpeg PATH_TO_FFMPEG
 
-The second command enrolls the dialogue layout so you can reuse the same local pack beside the executable with structurally compatible editions. Without it, the pack is limited to its exact English source. For local use, copy only the Ogg files listed in `voice_manifest.json` and the manifest; parts, voice references, model weights and production notes are not needed to play. Keep your JAR, cache, game dialogue, and generated recordings private. The replay button appears on voiced cards and Options > Audio has an independent dialogue-volume setting.
+Or download the standalone local voice tools from the 1.31.0 release and run generate_local_voices.py from that directory. Use an FFmpeg build with the rubberband and libvorbis filters, and install SciPy alongside the Qwen dependencies for the M.A.I. effect. The generator renders English speech locally, omits interface notices, applies M.A.I.'s doubled voice and automatically matches the numbered cues to compatible subtitle editions. For local use, copy only the Ogg files listed in `voice_manifest.json` and the manifest; parts, voice references, model weights and production notes are not needed to play. Keep your JAR, cache, game dialogue, and generated recordings private. The replay button appears on voiced cards and Options > Audio has an independent dialogue-volume setting.
 
 ## Project status and license
 
