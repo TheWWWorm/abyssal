@@ -579,6 +579,7 @@ func audio_page() -> void:
 	group(tr("Volume"))
 	slider(tr("Music"),"audio","music",0.65,0.0,1.0,0.05,true)
 	slider(tr("Sound effects"),"audio","effects",0.75,0.0,1.0,0.05,true)
+	slider(tr("Dialogue volume"),"audio","dialogue",0.93,0.0,1.0,0.05,true)
 	toggle(tr("Game audio"),"graphics","audio",true)
 	var weapons := toggle(tr("Added weapon sounds"),"audio","weapon_sounds",true)
 	weapons.tooltip_text=tr("Gun and rocket launch sounds. Off restores the original audio; harpoons keep their original sound in either mode.")

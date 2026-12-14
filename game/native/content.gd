@@ -86,6 +86,45 @@ static func is_digest(value) -> bool:
 		if not "0123456789abcdef".contains(character): return false
 	return true
 
+const COPYEDIT_ENGLISH_PROFILE := "a247f8a872dda268ed8138086bd0de6d038d7faf7ef31469b0efe3eb54209d26"
+const COPYEDITS := {
+	217: [["ship 's","ship's"]],
+	280: [["stations data","station's data"]],
+	286: [["Brillant!","Brilliant!"]],
+	344: [["You shields","Your shields"]],
+	345: [["your armour don't","your armour doesn't"]],
+	639: [["be carful","be careful"]],
+	650: [["nautilusses","nautiluses"]],
+	651: [["stations surface","station's surface"]],
+	652: [["didn't'","didn't"],["nautilusses","nautiluses"]],
+	655: [["nautilusses","nautiluses"]],
+	669: [["this Aquarians","these Aquarians"]],
+	696: [["you are form a resistance force","you are forming a resistance force"]],
+	815: [["too see her","to see her"]],
+	901: [["peace of cake","piece of cake"]],
+	912: [["Doesn't is consume","Doesn't it consume"]],
+	988: [["imporance","importance"]],
+	998: [["on route already","en route already"]],
+	1000: [["leave know","leave now"]],
+}
+
+static func copyedit_english(parsed: Dictionary) -> void:
+	# Leave the archive and all other language editions untouched.
+	if parsed.get("jar_sha256")!=COPYEDIT_ENGLISH_PROFILE or parsed.get("language")!="en":return
+	if parsed.get("strings") is not Array:return
+	var hashes := {}
+	for id in COPYEDITS:
+		if id>=parsed.strings.size() or parsed.strings[id] is not String:continue
+		var text: String=parsed.strings[id]
+		var before := text
+		for pair in COPYEDITS[id]:
+			if text.count(pair[0])==1:text=text.replace(pair[0],pair[1])
+		if text!=before:
+			hashes[id]=before.sha256_text()
+			parsed.strings[id]=text
+	parsed.voice_original_hashes=hashes
+
+
 func load_cache(directory: String) -> bool:
 	failure=""
 	var path := directory.path_join("native-data.json")
@@ -112,6 +151,7 @@ func load_cache(directory: String) -> bool:
 			if resource is not String or not resource.begins_with("data/") or resource.contains("..") or resource.contains("\\"):
 				failure=tr("The resource index contains an unsafe path.");return false
 	parsed.rules_id=rules_id(parsed); parsed.previous_rules_id=previous_rules_id(parsed); parsed.legacy_rules_id=legacy_rules_id(parsed); parsed.cache_directory=directory
+	copyedit_english(parsed)
 	root=directory;data=parsed;registry=entries;profile=str(parsed.jar_sha256)
 	# Derived geometry is not part of the imported rules/save fingerprint.
 	data.weapon_geometry=preload("res://native/simulation/weapon_mounts.gd").read(root,registry)

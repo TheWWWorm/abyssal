@@ -485,8 +485,11 @@ func dock() -> bool:
 	if not message.is_empty(): return false
 	var hull_percent := int(Math.f32(Math.f32(float(region.player.health.hull)/float(region.player.health.max_hull))*100.0)) if region.player.health.max_hull>0 else 0
 	session.medals.evaluate(session,hull_percent)
-	# A milestone still in the completion wait is the station's to settle.
-	if region.completion_candidate!=null:region.completion_candidate.completed=false;region.completion_candidate=null
+	# Keep the earned milestone for the station presentation or a resumed save.
+	# Gosu buys the tutorial catch during arrive(): rechecking an emptied
+	# hold would make the diver catch another fish.
+	if region.completion_candidate!=null:
+		region.completion_candidate.completed=true;region.completion_candidate=null
 	# The station panel says where you are; no notice repeats it over it.
 	cancel_autopilot(); reset_gates(); session.arrive()
 	return true

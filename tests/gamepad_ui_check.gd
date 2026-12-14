@@ -273,6 +273,31 @@ func run() -> void:
  hotkey=hotkey.duplicate();hotkey.physical_keycode=KEY_N;hotkey.keycode=KEY_N;hotkey.pressed=true
  Input.parse_input_event(hotkey);await process_frame
  expect(game.map_slice.has_focus(),"N selects the chart's area")
+ # User bindings outrank the convenient unbound B/N fallbacks.
+ var settings=preload("res://native/presentation/settings_menu.gd")
+ var bindings:=ConfigFile.new();bindings.set_value("keys","menu_down",KEY_B)
+ settings.apply_menu_keys(bindings)
+ var ids: Array=[]
+ for station in game.session.stations:
+  game.map_widget.place_lens(Vector2(station.x,station.y))
+  ids=game.zone_stations(game.map_widget.lens_center)
+  if ids.size()>1:break
+ game.map_slice.frame(game.map_widget.lens_center,game.map_widget.lens_radius,ids[0])
+ game.map_slice.grab_focus();await settle()
+ expect(ids.size()>1,"Chart fixture contains multiple stations to cycle")
+ var chosen: int=game.map_slice.selected_id
+ hotkey=hotkey.duplicate();hotkey.physical_keycode=KEY_B;hotkey.keycode=KEY_B
+ Input.parse_input_event(hotkey);await settle()
+ expect(game.stream_species and game.map_slice.selected_id!=chosen,"B bound to Menu down cycles selection without toggling Species")
+ settings.apply_menu_keys(ConfigFile.new())
+ for physical in [KEY_B,KEY_N]:
+  game.key_bindings.fire=physical;game.map_widget.grab_focus();await settle()
+  var species: bool=game.stream_species
+  hotkey=hotkey.duplicate();hotkey.physical_keycode=physical;hotkey.keycode=physical
+  expect(not game.chart_shortcuts(hotkey),"A configured Fire key is not a chart shortcut")
+  Input.parse_input_event(hotkey);await settle()
+  expect(game.map_slice.has_focus() and game.stream_species==species,"Rebound Fire selects the area without switching cards")
+ game.key_bindings.fire=settings.DEFAULT_KEYS.fire
  # Selecting the area then moving the zone must not be undone by the card
  # toggle: Y only redraws the card, it does not bring the station back under
  # the zone while the stick is still held.
@@ -292,6 +317,33 @@ func run() -> void:
  await tap(JOY_BUTTON_X)
  await tap(JOY_BUTTON_DPAD_DOWN)
  expect(game.chart_card.has_focus(),"D-pad down reaches the station card")
+ # Guarantee overflow independently of what species this save has found.
+ var scroller: ScrollContainer=game.chart_card_scroll
+ var card_contents: Control=scroller.get_child(0)
+ card_contents.custom_minimum_size.y=1200
+ await settle()
+ var distances: Array[int]=[]
+ for hz in [60,120,240]:
+  await tilt(JOY_AXIS_RIGHT_Y,0);game.map_pad(1./hz)
+  scroller.scroll_vertical=0
+  await tilt(JOY_AXIS_RIGHT_Y,.3)
+  for frame in hz:game.map_pad(1./hz)
+  distances.append(scroller.scroll_vertical)
+ await tilt(JOY_AXIS_RIGHT_Y,0);game.map_pad(1./240)
+ print("CHART_SCROLL_60_120_240 ",distances)
+ expect(distances[0]>0 and absi(distances[0]-distances[1])<=1 and absi(distances[0]-distances[2])<=1,"Gentle chart scrolling is frame-rate independent at 60/120/240 FPS: %s"%str(distances))
+ var limit: VScrollBar=scroller.get_v_scroll_bar()
+ scroller.scroll_vertical=int(limit.max_value-limit.page)
+ await tilt(JOY_AXIS_RIGHT_Y,.3)
+ for frame in 240:game.map_pad(1./240)
+ var bottom: int=scroller.scroll_vertical
+ await tilt(JOY_AXIS_RIGHT_Y,-.3)
+ for frame in 8:game.map_pad(1./240)
+ expect(scroller.scroll_vertical<bottom,"Reversing the stick at the bottom moves immediately without accumulated overscroll")
+ await tilt(JOY_AXIS_RIGHT_Y,0);game.map_pad(1./240)
+ card_contents.custom_minimum_size.y=0
+ scroller.scroll_vertical=0
+ await settle()
  if game.session.fish_found.size()>1:game.session.fish_found[0]=true;game.session.fish_found[1]=true
  await tap(JOY_BUTTON_Y)
  await tap(JOY_BUTTON_A)

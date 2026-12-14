@@ -54,7 +54,7 @@ def main():
     parser.add_argument('--version-code',type=int,default=5,help='Monotonically increasing Android version code')
     parser.add_argument('--validation',type=pathlib.Path,help='Player-facing platform support notes included with the release')
     parser.add_argument('--template',action='append',metavar='PLATFORM=PATH',help='Custom desktop or web release template; repeat for multiple platforms')
-    parser.add_argument('--windows-template',type=pathlib.Path,help='Windows template built with engine/godot-4.7/amd-fsr.patch, or with nvidia-dlss.patch and amd-fsr-after-nvidia-dlss.patch for --streamline, for the Direct3D 12 renderer choices')
+    parser.add_argument('--windows-template',type=pathlib.Path,help='Windows Direct3D 12 template with the AMD FSR integration and optionally NVIDIA DLSS for --streamline; must match the editor version (the bundled 4.7 patches are legacy)')
     parser.add_argument('--fsr-sdk',type=pathlib.Path,help='With --windows-template: directory prepared by prepare_fsr_sdk.py')
     parser.add_argument('--streamline',type=pathlib.Path,help='With --windows-template: also NVIDIA DLSS, from the directory prepared by prepare_streamline.py')
     parser.add_argument('--android-native-libs',type=pathlib.Path,help='Patched Godot platform/android/java/lib/libs directory')

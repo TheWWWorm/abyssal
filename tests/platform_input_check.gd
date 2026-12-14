@@ -784,8 +784,10 @@ func check_drag_is_not_a_tap(game) -> void:
  pointer(game,true,Vector2(40,50));pointer(game,true,Vector2(90,52),true);pointer(game,true,Vector2(200,52),true);pointer(game,false,Vector2(200,52))
  expect(fired==[0,0],"A drag across a button does not press it")
  pointer(game,true,Vector2(60,150));pointer(game,false,Vector2(61,150))
+ await process_frame
  expect(fired==[0,1],"The tap after a drag lands on the button tapped")
  pointer(game,true,Vector2(60,50));pointer(game,false,Vector2(62,51))
+ await process_frame
  expect(fired==[1,1],"A tap on a button still presses it")
  layer.queue_free()
 

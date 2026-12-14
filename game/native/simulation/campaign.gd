@@ -2,6 +2,7 @@ extends RefCounted
 ## Data-driven chapter progression and persistent player milestones.
 const Mission = preload("res://native/simulation/mission.gd")
 const Goods = preload("res://native/simulation/goods.gd")
+const DOCKABLE_MILESTONES := [15,16,18,19,20,21,22]
 var data: Dictionary = {}
 var chapter := 0
 var primary := Mission.new()
@@ -34,10 +35,14 @@ func mark_story() -> void:
 	if chapter<1 or chapter>data.campaign.size(): return
 	primary.unmarked=primary.story and primary.kind==8 and not data.campaign[chapter-1].mission.get("e:boolean",true)
 
-func completion(docked: bool, elapsed_ms: int, station_id: int, ship, counters: Dictionary):
+func completion(docked: bool, elapsed_ms: int, station_id: int, ship, counters: Dictionary, resume_earned: bool=false):
 	# Resolve story first when two objectives finish on the same tick.
 	for mission in [primary,secondary]:
-		if mission.completed or mission.failed: continue
+		if mission.failed: continue
+		if mission.completed:
+			# A saved berth may still owe the dialogue for a milestone earned at sea.
+			if docked and resume_earned and mission.kind in DOCKABLE_MILESTONES:return mission
+			continue
 		match mission.kind:
 			22:
 				if not docked and elapsed_ms > 10000: return mission

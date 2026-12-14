@@ -47,6 +47,7 @@ static func mission_state(mission) -> Dictionary:
 static func capture(session) -> Dictionary:
 	var result := fields(session,SESSION_FIELDS)
 	result.face_layers=session.face_layers.duplicate()
+	result.pilot_female=session.pilot_female
 	# Optional: only a pilot with an imported picture has one (cw.a stores it
 	# in place of the layers; here the layers stay for older readers).
 	var photo=session.get("face_photo")
@@ -112,6 +113,7 @@ func restore(data: Dictionary, value: Dictionary):
 	session.trail=integral(value.trail) if value.has("trail") else [session.station_id]
 	if value.has("face_layers"): session.face_layers=face_order(integral(value.face_layers),data)
 	if value.has("face_photo"): session.face_photo=str(value.face_photo)
+	session.pilot_female=value.get("pilot_female",face_is_female(session.face_layers,data))
 	# Saves from the engine's own generator carry a state this one cannot
 	# continue; their value seeds the game's generator instead.
 	if value.get("schema",1)==1 or value.get("random_engine","")!="java-lcg":session.rng.seed_from(str(value.random_state).to_int())
@@ -151,7 +153,16 @@ static func face_order(layers: Array, data: Dictionary) -> Array:
 	if int(layers[1]) in chins and int(layers[2]) in suits: return [layers[0],layers[2],layers[1]]+layers.slice(3)
 	return layers
 
+static func face_is_female(layers: Array, data: Dictionary) -> bool:
+	var texture_layers: Array=data.get("constants",{}).get("ab",{}).get("a:[[[B",[])
+	if layers.size()!=6 or texture_layers.size()<5: return false
+	if texture_layers[2].size()<3 or texture_layers[3].size()<3 or texture_layers[4].size()<3: return false
+	# Legacy saves stored portrait textures, not the selected gender.
+	var whole:=func(values: Array) -> Array: return values.map(func(id): return int(id))
+	return int(layers[1]) in whole.call(texture_layers[2][2]) and int(layers[3]) in whole.call(texture_layers[3][2]) and int(layers[4]) in whole.call(texture_layers[4][2])
+
 func validate(value: Dictionary, data: Dictionary) -> bool:
+	if value.has("pilot_female") and value.pilot_female is not bool: return false
 	if value.has("trail"):
 		if value.trail is not Array or value.trail.size()>6:return false
 		for id in value.trail:

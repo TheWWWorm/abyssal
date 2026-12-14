@@ -20,6 +20,7 @@ var face_layers: Array = [87,78,68,20,42,-1]
 ## A picture the player imported in place of the drawn face, as base64 PNG of
 ## the portrait's 40×40 pixels; empty for the drawn face (cv.a, bs.a).
 var face_photo := ""
+var pilot_female := false
 var name := "Player"
 var credits := 15000
 var elapsed_ms := 0
@@ -262,16 +263,20 @@ func dialogue(mission, phase: int) -> Array:
  if mission.story:
   if phase==2:
    var failures: Array = data.constants.e["o:[S"]
-   return [{"speaker":"M.A.I.","portrait":[-1],"text":text(int(failures[rng.next_int(failures.size())]),name)+"\n\n"+text(139)}]
+   var fail_id := int(failures[rng.next_int(failures.size())])
+   return [{"speaker":"M.A.I.","portrait":[-1],"text":text(fail_id,name)+"\n\n"+text(139),"voice_refs":[[1,fail_id]]}]
   var result: Array = []
   for line in campaign.dialogue(mission,phase):
    var speaker: String = name if line.speaker==0 else str(data.constants.ah["a:[Ljava.lang.String;"][line.speaker])
    if speaker in ["Colonist","Rebel","Pirate"]: speaker=text({"Colonist":238,"Rebel":239,"Pirate":240}[speaker])
-   result.append({"speaker":speaker,"text":text(line.text_id,name),"text_id":line.text_id,"portrait":data.constants.ah["a:[[B"][line.speaker] if line.speaker>0 else []})
+   result.append({"speaker":speaker,"text":text(line.text_id,name),"text_id":line.text_id,"voice_refs":[[int(line.speaker),int(line.text_id)]],"portrait":data.constants.ah["a:[[B"][line.speaker] if line.speaker>0 else []})
   return result
  var key := "l:[S" if phase==0 else ("m:[S" if phase==1 else "n:[S")
  var choices: Array = data.constants.e[key]
- var ending := text(int(choices[rng.next_int(choices.size())]),name)
- var message := text(int(data.constants.e["k:[S"][mission.kind]),name)+"\n\n"+ending if phase==0 else ending+"\n\n"+text(92 if phase==1 else 228)
+ var ending_id := int(choices[rng.next_int(choices.size())])
+ var ending := text(ending_id,name)
+ var other_id := int(data.constants.e["k:[S"][mission.kind]) if phase==0 else (92 if phase==1 else 228)
+ var message := text(other_id,name)+"\n\n"+ending if phase==0 else ending+"\n\n"+text(other_id)
+ var voice_refs: Array=[[13,other_id],[13,ending_id]] if phase==0 else [[13,ending_id]]
  if phase==1:message+="\n"+tr("Reward: %d cr")%mission.reward
- return [{"speaker":mission.sponsor,"text":message,"portrait":mission.portrait}]
+ return [{"speaker":mission.sponsor,"text":message,"portrait":mission.portrait,"voice_refs":voice_refs}]

@@ -26,7 +26,7 @@ config/project_settings_override.windows="user://renderer.cfg"
 config/project_settings_override.linuxbsd="user://renderer.cfg"
 config/project_settings_override.android="user://renderer.cfg"
 run/main_scene="res://scenes/native_main.tscn"
-config/features=PackedStringArray("4.7")
+config/features=PackedStringArray("4.8")
 
 [autoload]
 
@@ -50,7 +50,7 @@ window/handheld/orientation=6
 
 [editor]
 
-; Godot 4.7 can crash while concurrently reimporting changed PCM samples.
+; Keep PCM reimports serialized to avoid the crash observed with Godot 4.7.
 import/use_multiple_threads=false
 
 [input]

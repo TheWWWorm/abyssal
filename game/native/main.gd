@@ -1585,5 +1585,5 @@ func launch_game(resume: bool=false, player_name: String="Pilot", path: String="
 	gameplay.save_path=save_path;gameplay.load_path=path;gameplay.settings_path=settings_path
 	gameplay.demo_mode=demo
 	gameplay.launch_cover=cover
-	gameplay.content=content; gameplay.continue_save=resume; gameplay.player_face=face_layers.duplicate(); gameplay.player_photo=face_photo; gameplay.player_name=tr("Pilot") if player_name.is_empty() else player_name
+	gameplay.content=content; gameplay.continue_save=resume; gameplay.player_face=face_layers.duplicate(); gameplay.player_photo=face_photo; gameplay.player_female=face_female; gameplay.player_name=tr("Pilot") if player_name.is_empty() else player_name
 	get_tree().root.add_child(gameplay); get_tree().current_scene=gameplay; queue_free()

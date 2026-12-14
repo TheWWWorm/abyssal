@@ -5,7 +5,7 @@ from paths import ROOT
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--cache',type=pathlib.Path,required=True);p.add_argument('--godot',default=shutil.which('godot-4') or shutil.which('godot'));p.add_argument('--gpu',action='store_true');p.add_argument('--compatibility',action='store_true');args=p.parse_args()
-    if not args.godot:p.error('Pass --godot or install Godot 4.7')
+    if not args.godot:p.error('Pass --godot or install Godot 4.8')
     cache=args.cache.resolve()
     from pack_content import pack
     temporary=tempfile.TemporaryDirectory(prefix="abyssal-pack-check-")
@@ -44,6 +44,7 @@ def main():
         'trip_tallies_check.gd':cache,
         'demo_session_check.gd':cache,
         'demo_ui_check.gd':cache,
+        'dock_milestone_check.gd':cache,
         'title_save_check.gd':cache,
         'popup_drag_check.gd':cache,
         'engine_stream_check.gd':cache,

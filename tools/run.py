@@ -15,7 +15,7 @@ def main():
     if args.import_only:
         if cache is None:parser.error('--import-only requires --jar')
         print(cache);return 0
-    if not args.godot:parser.error('Install Godot 4.7 or pass --godot /path/to/godot.')
+    if not args.godot:parser.error('Install Godot 4.8 or pass --godot /path/to/godot.')
     command=[args.godot,'--path',str(ROOT/'game')]
     if args.compatibility:command+=['--rendering-method','gl_compatibility']
     command+=['--','--python',sys.executable]

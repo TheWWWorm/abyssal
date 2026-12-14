@@ -15,10 +15,7 @@ extends Node
 ##
 ## The same holds for any drag on any page, list or not: a finger that lands
 ## on a button and travels is dragging the screen, not pressing the button.
-## The press is cancelled by moving the emulated pointer off the button rather
-## than by swallowing the release. Swallowing it leaves the interface holding
-## the button as the pointer's owner, and the next tap anywhere then lands on
-## that button instead of where it was made.
+## A touch-emulated button press is held until it is known to be a tap.
 const THRESHOLD := 10.0
 const STOP_SPEED := 12.0
 const FRICTION := 1800.0
@@ -40,8 +37,9 @@ var pointer_from := Vector2.ZERO
 var pointer_dragged := false
 var pointer_guarded := false
 var pointer_lists: Array[ScrollContainer] = []
-## Far outside every control: a press ending here is a press let go elsewhere.
-const AWAY := Vector2(-100000,-100000)
+var pointer_button: BaseButton
+var held_pointer: InputEventMouseButton
+var replaying_pointer := false
 
 static func shown(list) -> bool:
 	# Pages rebuild their lists; a freed one is simply gone.
@@ -101,7 +99,7 @@ func _process(delta: float) -> void:
 	drag(velocity*delta)
 	velocity=move_toward(velocity,0.0,FRICTION*delta)
 func _input(event: InputEvent) -> void:
-	guard_pointer(event)
+	if guard_pointer(event):get_viewport().set_input_as_handled();return
 	# Pointer focus must not pull a partially visible row into view before
 	# the finger can drag it. Keyboard and gamepad navigation follow it again.
 	if event is InputEventKey or event is InputEventJoypadButton or event is InputEventJoypadMotion:
@@ -140,7 +138,7 @@ func _input(event: InputEvent) -> void:
 		var step: Vector2=event.position-last
 		last=event.position
 		travelled+=absf(step.y)
-		if travelled>THRESHOLD:scrolling=true
+		if travelled>THRESHOLD:scrolling=true;pointer_dragged=pointer_down
 		if scrolling:
 			drag(step.y)
 			velocity=step.y*60.0
@@ -148,31 +146,50 @@ func _input(event: InputEvent) -> void:
 	elif scrolling and event is InputEventMouseButton and not event.pressed:
 		# guard_pointer has already taken the emulated release off the row.
 		scrolling=false
-func guard_pointer(event: InputEvent) -> void:
-	"""Follows the emulated pointer that touch produces. Once it has
-	travelled, its motion and its release are moved away from the button it
-	pressed, so the button lets go without firing."""
-	if not event is InputEventMouse or event.device!=InputEvent.DEVICE_ID_EMULATION:return
+func guard_pointer(event: InputEvent) -> bool:
+	# A touch-origin mouse press over a button belongs to this layer until it
+	# proves to be a tap. Suppress both halves of a drag, so Godot never owns
+	# a button press that would have to be cancelled by mutating its release.
+	if replaying_pointer or not event is InputEventMouse or event.device!=InputEvent.DEVICE_ID_EMULATION:return false
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
 		if event.pressed:
 			pointer_down=true;pointer_dragged=false;pointer_from=event.position
-			pointer_guarded=pressed_button(event.position)
-			return
-		if pointer_down and (pointer_dragged or scrolling) and pointer_guarded:move_away(event)
-		pointer_down=false;pointer_dragged=false
-	elif event is InputEventMouseMotion and pointer_down:
+			pointer_button=button_at(event.position)
+			pointer_guarded=pointer_button!=null
+			if pointer_guarded:held_pointer=event.duplicate()
+			return pointer_guarded
+		var guarded:=pointer_down and pointer_guarded
+		var drag_detected: bool = pointer_dragged or event.position.distance_to(pointer_from)>THRESHOLD
+		var target_button:=pointer_button
+		var press:=held_pointer
+		pointer_down=false;pointer_dragged=false;pointer_guarded=false
+		pointer_button=null;held_pointer=null
+		if not guarded:return false
+		if not drag_detected and is_instance_valid(target_button) and target_button==button_at(event.position):
+			_replay_tap.call_deferred(target_button,press,event.duplicate())
+		return true
+	elif event is InputEventMouseMotion and pointer_down and pointer_guarded:
 		if event.position.distance_to(pointer_from)>THRESHOLD:pointer_dragged=true
-		if (pointer_dragged or scrolling) and pointer_guarded:move_away(event)
-func move_away(event: InputEventMouse) -> void:
-	event.position=AWAY;event.global_position=AWAY
-func pressed_button(point: Vector2) -> bool:
-	"""Whether the press landed on a button. Sliders, text fields and the
-	chart's own gestures follow the finger, so their drags are left alone."""
+		return true
+	return false
+func _replay_tap(target: BaseButton, press: InputEventMouseButton, lift: InputEventMouseButton) -> void:
+	if not is_instance_valid(target) or target!=button_at(lift.position):return
+	if target is Button and not target.toggle_mode and (list_at(press.position)==null or target.get_node_or_null('List') is OptionButton):
+		if not target.disabled:
+			if target.focus_mode!=Control.FOCUS_NONE:target.grab_focus()
+			target.pressed.emit()
+		return
+	replaying_pointer=true
+	get_viewport().push_input(press,true)
+	get_viewport().push_input(lift,true)
+	replaying_pointer=false
+func button_at(point: Vector2) -> BaseButton:
+	# Sliders, fields and chart gestures should keep following a finger.
 	var hit := control_at(get_tree().root,point)
 	while hit!=null:
-		if hit is BaseButton:return true
+		if hit is BaseButton:return hit if hit.focus_mode!=Control.FOCUS_NONE or list_at(point)!=null else null
 		hit=hit.get_parent() as Control
-	return false
+	return null
 static func control_at(node: Node, point: Vector2) -> Control:
 	"""The topmost visible control under a point that takes the pointer."""
 	if node is CanvasItem and not node.is_visible_in_tree():return null

@@ -41,6 +41,7 @@ var camera := Camera3D.new()
 var abyss := preload("res://native/presentation/abyss.gd").new()
 var view := View.new()
 var dive_audio := preload("res://native/presentation/dive_audio.gd").new()
+var radio_voice := preload("res://native/presentation/radio_voice.gd").new()
 var canvas := CanvasLayer.new()
 var ui := Control.new()
 var overlay := preload("res://native/presentation/instrument_panel.gd").new()
@@ -65,6 +66,7 @@ const FrameProfile = preload("res://native/presentation/frame_profile.gd")
 var player_face: Array = [87,78,68,20,42,-1]
 ## The character sheet's imported picture, if any (session.face_photo).
 var player_photo := ""
+var player_female := false
 ## The title's last frame, its loading notice, held over the dive until the
 ## view's shader oven has drawn and the compilations it set off have stopped,
 ## so that work is not seen as a stutter in the first second of the dive.
@@ -332,6 +334,7 @@ func _ready() -> void:
 	if "--gameplay-capture" in OS.get_cmdline_user_args(): save_path="user://native/capture-only.json"
 	add_child(camera); camera.current=true; camera.fov=65; camera.near=0.5; camera.far=View.DRAW_DISTANCE
 	abyss.camera=camera; abyss.world=world; abyss.view=view; abyss.import_sky_ramp(content.root); Coin.install(content.root); add_child(abyss); dive_audio.world=world; add_child(dive_audio)
+	add_child(radio_voice);radio_voice.configure(content.root,content.profile,content.data)
 	add_child(view); add_child(canvas); canvas.add_child(ui); ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); ui.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	ui.add_child(demo_weapon_bar)
 	demo_weapon_bar.stepped.connect(step_demo_weapon);demo_weapon_bar.finished.connect(finish_demo_weapon_test)
@@ -403,7 +406,8 @@ func _ready() -> void:
 		if session==null: session=Session.new(); session.new_game(content.data,player_name,Time.get_unix_time_from_system()); notice(store.failure)
 		elif store.recovered: notice(tr("Your save could not be read. Restored the previous checkpoint."))
 	else:
-		session=Session.new(); session.new_game(content.data,player_name,int(Time.get_unix_time_from_system())); session.face_layers=player_face.duplicate(); session.face_photo=player_photo
+		session=Session.new(); session.new_game(content.data,player_name,int(Time.get_unix_time_from_system())); session.face_layers=player_face.duplicate(); session.face_photo=player_photo; session.pilot_female=player_female
+	radio_voice.pilot_female=session.pilot_female
 	imported_art.root=content.root
 	world.configure(session); economy.configure(session); view.configure(world,content,camera); dive_audio.configure(world,content.root);dive_audio.read_title_track(content.data)
 	apply_graphics()
@@ -742,6 +746,7 @@ func confirm(title: String, question: String, accept: String, act: Callable, can
 	button(tr("Cancel"),cancel)
 	back_row(cancel)
 func open_page(title: String, id: String, subtitle: String="") -> void:
+	if id!="dialogue":radio_voice.clear_line()
 	demo_weapon_bar.release_contacts();demo_weapon_bar.hide()
 	catch_counter.hide()
 	trip_tallies.hide()
@@ -832,6 +837,7 @@ func restore_scroll(scroll: ScrollContainer, offset: int) -> void:
 	if not is_instance_valid(bar):return
 	bar.changed.disconnect(apply);apply.call()
 func close_page() -> void:
+	radio_voice.clear_line()
 	# Anything that closes the page under the opening ends the opening with it.
 	if opening.active:opening.finish(false)
 	dive_audio.set_context("",session!=null and session.docked)
@@ -2204,6 +2210,7 @@ func read_settings() -> void:
 		dive_audio.title_choice=setting_index(config,"audio","title_music",0,2)
 		view.camera_mode=setting_index(config,"view","camera",0,3)
 		dive_audio.apply_levels()
+	radio_voice.set_level(setting_number(config,"audio","dialogue",0.93,0.0,1.0),graphics.audio)
 	view.combat.set_enhanced_weapons(SettingsMenu.config_flag(config,"graphics","weapon_effects",true))
 	dive_audio.set_weapon_sounds_enabled(SettingsMenu.config_flag(config,"audio","weapon_sounds",true))
 	graphics.merge(OceanOptions.read(config),true)
@@ -2554,7 +2561,7 @@ func finish_departure() -> void:
 	departure_destination=-1;message.text="";notification_time=0
 	close_page();world.region.events.append({"kind":"departure_briefing"})
 func check_station_progress() -> void:
-	var mission=session.campaign.completion(true,0,session.station_id,session.ship,session.counters)
+	var mission=session.campaign.completion(true,0,session.station_id,session.ship,session.counters,true)
 	if mission!=null:
 		mission.completed=true
 		show_dialogue(session.dialogue(mission,1),func(): session.complete_mission(mission); show_station(); save_game(false))
@@ -2579,13 +2586,17 @@ func briefing() -> void:
 		show_dialogue(session.dialogue(mission,0),close_page)
 func show_dialogue(entries: Array, after: Callable, cue: String="message") -> void:
 	lines=entries; line_index=0; dialogue_done=after; dialogue_cue=cue
-	if lines.is_empty(): after.call(); return
+	if lines.is_empty(): radio_voice.clear_line();after.call(); return
 	dialogue_page()
 func dialogue_page() -> void:
 	dive_audio.cue(dialogue_cue)
 	open_page(str(lines[line_index].get("speaker",tr("Transmission"))),"dialogue")
 	for child in overlay.get_children():overlay.remove_child(child);child.queue_free()
 	column=VBoxContainer.new();column.add_theme_constant_override("separation",8);overlay.add_child(column)
+	var voice_refs: Array=lines[line_index].get("voice_refs",[])
+	var has_voice := radio_voice.play_line(voice_refs)
+	if has_voice and OS.get_cmdline_user_args().has("--voice-probe"):
+		print("ABYSSAL_PACKAGED_VOICE ",voice_refs," ",radio_voice.stream.get_length())
 	label((tr("Radio  /   %s")%str(lines[line_index].get("speaker",tr("Transmission")))).to_upper(),14).add_theme_color_override("font_color",Color("8bd6ee"))
 	var transmission := HBoxContainer.new(); transmission.add_theme_constant_override("separation",10);transmission.size_flags_vertical=Control.SIZE_EXPAND_FILL; column.add_child(transmission)
 	var own_line: bool=lines[line_index].get("speaker","")==session.name
@@ -2600,8 +2611,11 @@ func dialogue_page() -> void:
 		line_index-=1;dialogue_page(),footer)
 	previous.name="DialoguePrevious";previous.disabled=line_index==0
 	previous.custom_minimum_size.y=64 if touch.enabled() else 44;previous.add_theme_font_size_override("font_size",14)
+	if has_voice:
+		var replay := button(tr("Replay voice"),func():radio_voice.play_line(voice_refs),footer)
+		replay.name="DialogueReplayVoice";replay.custom_minimum_size.y=64 if touch.enabled() else 44;replay.add_theme_font_size_override("font_size",14)
 	var next := button(tr("Continue >"),func():
-		line_index+=1
+		radio_voice.clear_line();line_index+=1
 		if line_index>=lines.size(): dialogue_done.call()
 		else: dialogue_page(),footer)
 	next.name="DialogueNext"
@@ -2732,7 +2746,7 @@ func consume_events() -> void:
 				var speaker: String = str(content.data.constants.ah["a:[Ljava.lang.String;"][entry.entry.speaker])
 				# cq announces a radio call in the water with the signal cue; the
 				# message cue is M.A.I.'s, for the mission screens.
-				show_dialogue([{"speaker":session.name if entry.entry.speaker==0 else speaker,"text":keyed_text(entry.entry.text_id),"portrait":content.data.constants.ah["a:[[B"][entry.entry.speaker] if entry.entry.speaker>0 else []}],finish_transmission,"signal")
+				show_dialogue([{"speaker":session.name if entry.entry.speaker==0 else speaker,"text":keyed_text(entry.entry.text_id),"voice_refs":[[int(entry.entry.speaker),int(entry.entry.text_id)]],"portrait":content.data.constants.ah["a:[[B"][entry.entry.speaker] if entry.entry.speaker>0 else []}],finish_transmission,"signal")
 			"death","mission_failed":
 				dive_audio.cue("pressure")
 				# The heading names what happened; what to do next is the
@@ -2992,6 +3006,7 @@ func show_map(autopilot_only: bool=false) -> void:
 	map_widget.place_lens(Vector2(start.x,start.y))
 	select_station(map_destination)
 var map_stick_moving := false
+var chart_scroll_remainder := 0.0
 func chart_input(event: InputEvent) -> bool:
 	"""The chart has two keyboard stages: move the zone, then pick an exit.
 	Tab still reaches search, the station list and the explicit route actions."""
@@ -3046,7 +3061,7 @@ func chart_shortcuts(event: InputEvent) -> bool:
 	if page not in ["map","stream"]:return false
 	if event is InputEventKey:
 		if not event.pressed or event.echo:return false
-		if get_viewport().gui_get_focus_owner() is LineEdit:return false
+		if get_viewport().gui_get_focus_owner() is LineEdit or chart_key_reserved(event):return false
 	if event is InputEventJoypadButton:
 		if not event.pressed:return false
 		if event.button_index==JOY_BUTTON_Y:toggle_chart_species();return true
@@ -3056,6 +3071,17 @@ func chart_shortcuts(event: InputEvent) -> bool:
 		if event.physical_keycode==KEY_B:toggle_chart_species();return true
 		if event.physical_keycode==KEY_N:chart_select_area();return true
 	return false
+func chart_key_reserved(event: InputEventKey) -> bool:
+	# These are fallbacks, not alternative bindings. Let the normal chart,
+	# GUI and unhandled input paths see every key the player already uses.
+	if event.physical_keycode in key_bindings.values():return true
+	for action in [&"ui_left",&"ui_right",&"ui_up",&"ui_down",&"ui_accept",&"ui_cancel",&"ui_focus_next",&"ui_focus_prev"]:
+		if event.is_action(action):return true
+	return false
+func chart_key_hint(code: Key) -> String:
+	var event := InputEventKey.new()
+	event.physical_keycode=code;event.keycode=code
+	return "" if chart_key_reserved(event) else " / "+OS.get_keycode_string(code)
 func toggle_chart_species() -> void:
 	if is_instance_valid(chart_species_button) and chart_species_button.is_visible_in_tree():chart_species_button.pressed.emit()
 func chart_select_area() -> void:
@@ -3116,8 +3142,17 @@ func map_pad(delta: float) -> void:
 	if chart_card_active():
 		if is_instance_valid(chart_card_scroll):
 			var tilt:=clampf(controller.stick().y+controller.stick(JOY_AXIS_RIGHT_X,JOY_AXIS_RIGHT_Y).y,-1,1)
-			if absf(tilt)>.01:chart_card_scroll.scroll_vertical+=int(tilt*650.0*delta)
+			if absf(tilt)>.01:
+				# ScrollContainer takes whole pixels. Retain the fraction across
+				# frames without accumulating movement beyond either end.
+				var bar := chart_card_scroll.get_v_scroll_bar()
+				var position := chart_card_scroll.scroll_vertical
+				var target := clampf(position+chart_scroll_remainder+tilt*650.0*delta,bar.min_value,maxf(bar.min_value,bar.max_value-bar.page))
+				chart_card_scroll.scroll_vertical=position+int(target-position)
+				chart_scroll_remainder=target-chart_card_scroll.scroll_vertical
+			else:chart_scroll_remainder=0.0
 		return
+	chart_scroll_remainder=0.0
 	if not is_instance_valid(map_widget) or map_widget.lens_radius<=0: return
 	var stick: Vector2=controller.stick()
 	if map_widget.has_focus():stick=(stick+map_widget.cursor_direction()).limit_length(1.0)
@@ -3205,7 +3240,7 @@ func station_chart(selection: int) -> HFlowContainer:
 	# shortens nothing but itself instead of pushing the key and the actions
 	# below the page's foot.
 	var card_scroll := ScrollContainer.new(); card_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED; card.add_child(card_scroll)
-	chart_card_scroll=card_scroll
+	chart_card_scroll=card_scroll;chart_scroll_remainder=0.0
 	card.focus_entered.connect(func():card.add_theme_stylebox_override("panel",chart_panel(Color("e5ae63")));chart_legend())
 	card.focus_exited.connect(func():card.add_theme_stylebox_override("panel",chart_panel());chart_legend())
 	map_slice.set_focus_neighbor(SIDE_BOTTOM,map_slice.get_path_to(card))
@@ -3227,7 +3262,7 @@ func station_chart(selection: int) -> HFlowContainer:
 		# Its own line, wrapping, so a narrow window does not widen the chart.
 		var gestures := label(map_widget.tooltip_text,13,legend); gestures.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART; gestures.modulate=Color("7f96ad")
 		if controller.device>=0 or not Input.get_connected_joypads().is_empty():
-			gestures.text=tr("Pad: left stick moves the zone · right stick pans · LB / RB station · LT / RT zoom on the zone")+"  ·  Y / %s  %s / %s  ·  X / %s  %s"%[OS.get_keycode_string(KEY_B),tr("Station"),tr("Species"),OS.get_keycode_string(KEY_N),tr("Select area")]
+			gestures.text=tr("Pad: left stick moves the zone · right stick pans · LB / RB station · LT / RT zoom on the zone")+"  ·  Y%s  %s / %s  ·  X%s  %s"%[chart_key_hint(KEY_B),tr("Station"),tr("Species"),chart_key_hint(KEY_N),tr("Select area")]
 	# A flow, so a narrow window wraps the actions onto a second row instead
 	# of pushing the whole chart off the side.
 	var actions := HFlowContainer.new(); actions.add_theme_constant_override("h_separation",10); actions.add_theme_constant_override("v_separation",8)
@@ -3742,10 +3777,10 @@ func resume_route() -> void:
 	close_page()
 func objective_travel_name() -> String:
 	return tr("Open water") if world.objective_travel_mode==World.ObjectiveTravel.OPEN_WATER else tr("Prefer S.T.R.E.A.M.")
-func say_hint(key: String,text: String) -> bool:
+func say_hint(key: String,text: String,voice_id: int = -1) -> bool:
 	if not gameplay_hints or session.hints_said.has(key) or text.is_empty():return false
 	session.hints_said[key]=true
-	show_dialogue([{"speaker":"M.A.I.","portrait":[-1],"text":text}],close_page)
+	show_dialogue([{"speaker":"M.A.I.","portrait":[-1],"text":text,"voice_refs":[[1,voice_id]] if voice_id>0 else []}],close_page)
 	return true
 func check_flight_hints() -> void:
 	"""What M.A.I. says once, the first time it comes up in the water: the
@@ -3755,26 +3790,26 @@ func check_flight_hints() -> void:
 	if r==null or session.docked or r.cinematic() or r.failed:return
 	var chapter: int=session.campaign.chapter
 	if world.at_gate(world.departure_gate) and chapter>2 and not (chapter==6 and r.mission.kind==0):
-		if say_hint("gate",keyed_text(342)):return
+		if say_hint("gate",keyed_text(342),342):return
 	if flight_ms>20000 and world.dock_denial().is_empty() and (world.in_docking_area() or Vector3(r.player.pose.origin[0],r.player.pose.origin[1],r.player.pose.origin[2]).length()<25000):
-		if say_hint("dock",keyed_text(343)):return
-	if r.player.depth<session.ship.minimum_depth and say_hint("radiation",session.text(344)):return
-	if r.player.depth>session.ship.maximum_depth and say_hint("pressure",session.text(345)):return
+		if say_hint("dock",keyed_text(343),343):return
+	if r.player.depth<session.ship.minimum_depth and say_hint("radiation",session.text(344),344):return
+	if r.player.depth>session.ship.maximum_depth and say_hint("pressure",session.text(345),345):return
 	if chapter>14 and flight_ms>20000 and session.ship.boost_cooldown<=0 and r.enemies.is_empty():
-		if say_hint("booster",session.text(347)):return
-	if int(session.counters.i)==1 and say_hint("escaped",session.text(348)):return
-	if hold_full_seen and chapter!=7 and r.mission.kind!=1 and say_hint("hold",session.text(349)):return
+		if say_hint("booster",session.text(347),347):return
+	if int(session.counters.i)==1 and say_hint("escaped",session.text(348),348):return
+	if hold_full_seen and chapter!=7 and r.mission.kind!=1 and say_hint("hold",session.text(349),349):return
 func check_dock_hints() -> void:
 	"""What the station has to say on arrival (ch.d): the booster's card the
 	first time one is aboard, the two story asides of chapters 16 and 18,
 	and the medal collection's rewards."""
 	var chapter: int=session.campaign.chapter
-	if session.ship.boost_cooldown>0 and say_hint("booster_card",keyed_text(346)):return
-	if chapter==16 and session.station_id!=5 and say_hint("intranet%d"%session.station_id,session.text(280,session.name)):return
-	if chapter==18 and not session.is_colonist_station() and session.station_id!=6 and say_hint("nothing%d"%session.station_id,session.text(281)):return
-	if session.medals.complete_set() and say_hint("all_medals",session.text(350)):return
-	if session.medals.gold_set() and say_hint("all_gold",session.text(351)):return
-	if session.campaign.finished() and not session.medals.complete_set() and say_hint("hero",session.text(352)):return
+	if session.ship.boost_cooldown>0 and say_hint("booster_card",keyed_text(346),346):return
+	if chapter==16 and session.station_id!=5 and say_hint("intranet%d"%session.station_id,session.text(280,session.name),280):return
+	if chapter==18 and not session.is_colonist_station() and session.station_id!=6 and say_hint("nothing%d"%session.station_id,session.text(281),281):return
+	if session.medals.complete_set() and say_hint("all_medals",session.text(350),350):return
+	if session.medals.gold_set() and say_hint("all_gold",session.text(351),351):return
+	if session.campaign.finished() and not session.medals.complete_set() and say_hint("hero",session.text(352),352):return
 var hold_full_seen := false
 ## The phone game's Vibration option: a buzz of 110 ms whenever shield,
 ## armour and hull together drop (bb), on a pad's rumble or a handheld's
