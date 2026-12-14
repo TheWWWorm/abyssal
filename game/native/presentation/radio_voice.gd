@@ -1,6 +1,6 @@
 extends AudioStreamPlayer
-## Optional English sidecar beside a private DEEP cache or the executable.
-## The source/export carries no original text, generated recordings or model.
+## Bundled English character dialogue, with an optional native local override.
+## Playback still requires importing a compatible DEEP edition.
 const BUS := "Abyssal Dialogue"
 const INDEX_LIMIT := 262144
 const CLIP_LIMIT := 3145728
@@ -59,15 +59,18 @@ func configure(root: String, profile: String, data: Dictionary, shared_dir: Stri
 	original_hashes={}
 	directory=""
 	verified_layout=false
-	if root.is_empty() or profile.length()!=64 or OS.has_feature("web"):
+	if root.is_empty() or profile.length()!=64:
 		return
 	var strings = data.get("strings",[])
 	if strings is not Array:return
 	var layout := dialogue_layout(data)
-	var candidates: Array = [[root.path_join("voices-en-v2"),2],[root.path_join("voices-en"),1]]
-	if shared_dir.is_empty() and not OS.has_feature("editor"):
-		shared_dir=OS.get_executable_path().get_base_dir().path_join("voices-en-v2")
-	if not shared_dir.is_empty():candidates.append([shared_dir,2])
+	var candidates: Array = []
+	if not OS.has_feature("web"):
+		candidates=[[root.path_join("voices-en-v2"),2],[root.path_join("voices-en"),1]]
+		if shared_dir.is_empty() and not OS.has_feature("editor"):
+			shared_dir=OS.get_executable_path().get_base_dir().path_join("voices-en-v2")
+		if not shared_dir.is_empty():candidates.append([shared_dir,2])
+	candidates.append(["res://private_voice",2])
 	for choice in candidates:
 		var candidate: String = choice[0]
 		var f := FileAccess.open(candidate.path_join("voice_manifest.json"), FileAccess.READ)
@@ -105,7 +108,7 @@ func clip_path(ref: Variant) -> String:
 	if record is not Dictionary or record.get("file")!=basename or str(source_strings[id]).strip_edges().is_empty():
 		return ""
 	if not verified_layout and record.get("sha")!=str(source_strings[id]).sha256_text() and record.get("sha")!=original_hashes.get(id,""):return ""
-	var path := directory.path_join(basename)
+	var path := directory.path_join(basename+".bin" if directory=="res://private_voice" else basename)
 	return path if FileAccess.file_exists(path) else ""
 
 func line_paths(refs: Array) -> Array[String]:

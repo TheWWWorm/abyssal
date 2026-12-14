@@ -118,7 +118,7 @@ def stage_accel(stage, platform):
     for library in libraries:shutil.copyfile(library,stage/'accel/bin'/library.name)
     return True
 
-def stage_project(stage, platform, version="0.1.0-preview.5", version_code=5, template=None, sdks=(), nvidia_artwork=None):
+def stage_project(stage, platform, version="0.1.0-preview.5", version_code=5, template=None, sdks=(), nvidia_artwork=None, voice_pack=None):
     names=json.loads((ROOT/'source-manifest.json').read_text())['files']
     for name in names:
         if not name.startswith('game/'):continue
@@ -189,6 +189,40 @@ script_export_mode=1
 
 [preset.0.options]
 '''
+    if voice_pack is not None:
+        voice_dir=pathlib.Path(voice_pack).expanduser().resolve()
+        manifest_path=voice_dir/"voice_manifest.json"
+        if not manifest_path.is_file() or manifest_path.stat().st_size>262144:
+            raise ValueError("Missing or oversized local voice manifest")
+        manifest=json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+        if not isinstance(manifest,dict) or manifest.get("format")!=2 or manifest.get("language")!="en":
+            raise ValueError("Expected an English v2 local voice pack")
+        if not re.fullmatch(r"[a-f0-9]{64}",str(manifest.get("layout",""))):
+            raise ValueError("Invalid voice pack layout")
+        rows=manifest.get("clips")
+        if not isinstance(rows,dict) or not 1<=len(rows)<=1500:
+            raise ValueError("Invalid voice clip table")
+        private=stage/"private_voice"
+        private.mkdir()
+        (private/"voice_manifest.json").write_text(json.dumps(manifest),encoding="utf-8")
+        for key,row in rows.items():
+            if not isinstance(row,dict) or not re.fullmatch(r"\d{1,2}:\d{1,4}",key):
+                raise ValueError("Invalid dialogue cue")
+            speaker,cue=map(int,key.split(":"))
+            filename=f"s{speaker:02d}_t{cue:04d}.ogg"
+            if speaker>14 or not cue or row.get("file")!=filename:
+                raise ValueError("Invalid local voice filename")
+            audio=voice_dir/filename
+            if audio.is_symlink() or not audio.is_file() or not 4<audio.stat().st_size<=3145728:
+                raise ValueError("Missing or oversized local recording: "+filename)
+            with audio.open("rb") as stream:
+                if stream.read(4)!=b"OggS":
+                    raise ValueError("Expected Ogg audio: "+filename)
+            shutil.copyfile(audio,private/(filename+".bin"))
+        header=header.replace('include_filter="native/textures/reconstruction_recipe.json"',
+            'include_filter="native/textures/reconstruction_recipe.json,private_voice/*.json,private_voice/*.bin"')
+        if platform in {"windows","windows-arm64","linux","linux-arm64"}:
+            options["binary_format/embed_pck"]="true"
     (stage/'export_presets.cfg').write_text(header+'\n'.join(f'{k}={v}' for k,v in options.items())+'\n')
 
 WEB_HEADERS = """# Served by Cloudflare Pages and other static hosts that read _headers.
@@ -246,7 +280,7 @@ def stage_vendor_runtimes(output, fsr_sdk, streamline=None):
 
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--platform',choices=PLATFORMS,required=True);p.add_argument('--output',type=pathlib.Path,required=True,help='An external build directory');p.add_argument('--godot',default=os.environ.get('GODOT_PATH') or shutil.which('godot-4') or shutil.which('godot'));p.add_argument('--release',action='store_true',help='Release template; Android requires configured signing credentials');p.add_argument('--stage-only',action='store_true');p.add_argument('--version',default='0.1.0-preview.5');p.add_argument('--version-code',type=int,default=5);p.add_argument('--template',type=pathlib.Path,help='Custom desktop or web export template for the selected platform and build type');p.add_argument('--windows-template',type=pathlib.Path,help='Windows template with the AMD FSR integration and optionally NVIDIA DLSS for --streamline; must match the editor version (the bundled 4.7 patches are legacy)');p.add_argument('--fsr-sdk',type=pathlib.Path,help='Directory prepared by prepare_fsr_sdk.py');p.add_argument('--streamline',type=pathlib.Path,help='Also NVIDIA DLSS: SDK directory prepared by prepare_streamline.py');p.add_argument('--nvidia-artwork',type=pathlib.Path,help='With --streamline: a directory with NVIDIA\'s '+NVIDIA_BADGE+' and '+NVIDIA_SPLASH);p.add_argument('--android-native-libs',type=pathlib.Path,help='Patched Godot platform/android/java/lib/libs directory; supplied architectures replace the official native libraries');args=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--platform',choices=PLATFORMS,required=True);p.add_argument('--output',type=pathlib.Path,required=True,help='An external build directory');p.add_argument('--godot',default=os.environ.get('GODOT_PATH') or shutil.which('godot-4') or shutil.which('godot'));p.add_argument('--release',action='store_true',help='Release template; Android requires configured signing credentials');p.add_argument('--stage-only',action='store_true');p.add_argument('--version',default='0.1.0-preview.5');p.add_argument('--version-code',type=int,default=5);p.add_argument('--template',type=pathlib.Path,help='Custom desktop or web export template for the selected platform and build type');p.add_argument('--windows-template',type=pathlib.Path,help='Windows template with the AMD FSR integration and optionally NVIDIA DLSS for --streamline; must match the editor version (the bundled 4.7 patches are legacy)');p.add_argument('--fsr-sdk',type=pathlib.Path,help='Directory prepared by prepare_fsr_sdk.py');p.add_argument('--streamline',type=pathlib.Path,help='Also NVIDIA DLSS: SDK directory prepared by prepare_streamline.py');p.add_argument('--nvidia-artwork',type=pathlib.Path,help='With --streamline: a directory with NVIDIA\'s '+NVIDIA_BADGE+' and '+NVIDIA_SPLASH);p.add_argument('--android-native-libs',type=pathlib.Path,help='Patched Godot platform/android/java/lib/libs directory; supplied architectures replace the official native libraries');p.add_argument("--voice-pack",type=pathlib.Path,help="Optional external generated voices-en-v2 directory; only the manifest and Oggs are added to the build");args=p.parse_args()
     if args.template and (args.platform not in {'linux','linux-arm64','windows','windows-arm64','macos','web'} or args.windows_template):p.error('--template is for desktop or web exports and cannot be combined with --windows-template.')
     if args.android_native_libs and args.platform!='android':p.error('--android-native-libs is only supported for Android.')
     if args.version_code<1:p.error("Android version code must be positive")
@@ -269,9 +303,9 @@ def main():
     output.mkdir(parents=True,exist_ok=True)
     home=cache_home()/'exports';home.mkdir(parents=True,exist_ok=True)
     if args.stage_only:
-        stage=output/'project';stage.mkdir(exist_ok=False);stage_project(stage,args.platform,args.version,args.version_code,template,sdks,artwork);print(stage);return
+        stage=output/'project';stage.mkdir(exist_ok=False);stage_project(stage,args.platform,args.version,args.version_code,template,sdks,artwork,args.voice_pack);print(stage);return
     with tempfile.TemporaryDirectory(prefix=args.platform+'-',dir=home) as temporary:
-        stage=pathlib.Path(temporary);stage_project(stage,args.platform,args.version,args.version_code,template,sdks,artwork)
+        stage=pathlib.Path(temporary);stage_project(stage,args.platform,args.version,args.version_code,template,sdks,artwork,args.voice_pack)
         if args.platform=='android':
             from android_runtime import stage as stage_android
             stage_android(stage,args.godot,args.release,args.android_native_libs.expanduser().resolve() if args.android_native_libs else None)
