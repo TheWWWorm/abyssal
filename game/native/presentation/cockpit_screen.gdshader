@@ -16,13 +16,18 @@ void fragment(){
 	vec2 beam=p*(1.+.065*p.yx*p.yx)*mix(vec2(1.025,1.05),vec2(.995),circular);
 	float edge=mix(max(abs(p.x),abs(p.y)),length(p),circular);
 	float limit=mix(max(abs(beam.x),abs(beam.y)),length(beam),circular);
-	vec2 uv=UV+.5*span*beam;
+	// M.A.I.'s imported video already carries alternating light and dark rows.
+	// Give the other tubes the same blue raster and slight horizontal drift.
+	bool video=UV.x>.85 && UV.y>.5;
+	float sweep_y=beam.y*span.y/texel.y;
+	float ripple=sin(sweep_y*.074-TIME*2.)+.4*sin(sweep_y*.21+TIME*3.);
+	vec2 uv=UV+.5*span*beam+vec2(texel.x*.58*ripple,0.);
 	// Horizontal sweeps soften strokes along the scan direction. Attenuate
 	// the raster above the pixel grid's Nyquist frequency at oblique angles.
-	float line=uv.y/texel.y/8.5;
+	float line=uv.y/texel.y/12.8;
 	float visible=1.-smoothstep(.31,.53,fwidth(line));
 	float phase=6.283185*line;
-	float raster=1.-visible*.31*cos(phase)-.06*cos(phase*2.)*(1.-smoothstep(.15,.25,fwidth(line)));
+	float raster=1.-(video?.12:.42)*visible*cos(phase);
 	vec2 x=dFdx(uv);
 	vec2 y=dFdy(uv);
 	vec2 dx=vec2(texel.x,0.);
@@ -39,11 +44,12 @@ void fragment(){
 	float level=dot(core,vec3(.27,.64,.09));
 	float bloom=dot(halo,vec3(.27,.64,.09));
 	// A single phosphor, with a warmer separate trace for caution signals.
-	vec3 tint=mix(vec3(.22,1.,.51),vec3(1.,.52,.11),smoothstep(.055,.25,core.r-core.g));
+	vec3 phosphor=mix(vec3(.18,.56,1.),vec3(.76,.9,1.),smoothstep(.14,.72,level));
+	vec3 tint=mix(phosphor,vec3(1.,.52,.11),smoothstep(.055,.25,core.r-core.g));
 	vec3 emission=tint*(level/(1.+level*.46)*raster+.15*bloom);
 	float roll=.5+.5*cos(phase*.075-TIME*1.35);
 	float falloff=1.-.19*dot(p,p)-.46*smoothstep(.78,1.,edge);
-	vec3 pedestal=vec3(.003,.026,.014)*(.88+.12*roll)*raster;
+	vec3 pedestal=vec3(.017,.023,.032)*(.85+.15*roll)*raster;
 	vec3 lit=(pedestal+mask*emission)*falloff;
 	ALBEDO=OUTPUT_IS_SRGB?pow(lit,vec3(.4545)):lit;
 }

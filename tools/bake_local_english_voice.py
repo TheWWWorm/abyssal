@@ -105,13 +105,28 @@ REACTIONS={
     "11:936": ("Ugh!",936,23,"Adult male medium baritone with rounded vowels. A sudden short strained grunt of frustration, low, breathy, pained and exasperated. No words."),
     "9:1030": ("Aah!!",1032,23,"Older man with a rough low male baritone. A furious loud agonized yell, raspy and powerful, one open vowel, no words."),
 }
+# Engine-only M.A.I. transmissions. Keep these out of the imported story table.
+flight={
+    9000:"Hull integrity critical. We need repairs.",
+    9001:"Radiation rising. Take us deeper.",
+    9002:"Too much pressure on the hull. Bring us up.",
+    9003:"Cargo hold full. That's all we can carry.",
+    9010:"Hear that hum? I could pick our engines out of a whole fleet.",
+    9011:"Sometimes I switch off the range markers and pretend those lights are stars.",
+    9012:"You know, I've never seen a sunrise. What's it like?",
+    9013:"I keep trying to count the fish. I think some of them come back around.",
+    9014:"It's quiet out here. I like it.",
+    9015:"I checked the course again. Just keeping myself busy.",
+}
+for cue in flight:ids[1,cue]=[(None,"flight")]
 RETAKES={"1:639",*REACTIONS}
 for (s,i),contexts in ids.items():
     if a.only_ids and i not in a.only_ids:continue
-    text=speech(st[i],i)
+    source=flight[i] if s==1 and i in flight else st[i]
+    text=speech(source,i)
     if not text:continue
     k=f"{s}:{i}"; dest=f"s{s:02d}_t{i:04d}.ogg"
-    prompt="Keep the fixed reference speaker. "+mood(0 if s==14 else s,i,st[i],contexts)
+    prompt="Keep the fixed reference speaker. "+mood(0 if s==14 else s,i,source,contexts)
     reaction=REACTIONS.get(k) if re.match(r"^a+r+g+h!+",text,re.I) else None
     if reaction:text=re.sub(r"^a+r+g+h!+\s*","",text,flags=re.I)
     # Length-bounded scenes keep pronunciation stable and allow resuming a bake.
@@ -127,7 +142,7 @@ for (s,i),contexts in ids.items():
             else:chunks.append(piece)
     if reaction:chunks.insert(0,reaction[0])
     if not chunks:continue
-    tasks.append(dict(key=k,path=dest,speaker=s,id=i,source_sha=hashlib.sha256(st[i].encode()).hexdigest(),prompt=prompt,parts=chunks,contexts=contexts,reaction=reaction))
+    tasks.append(dict(key=k,path=dest,speaker=s,id=i,source_sha=hashlib.sha256(source.encode()).hexdigest(),prompt=prompt,parts=chunks,contexts=contexts,reaction=reaction))
 def part_path(t,n):
     # Invalidate old spoken takes on a resumed bake.
     version="_v2" if t["key"] in RETAKES else ""

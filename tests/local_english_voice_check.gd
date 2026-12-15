@@ -65,7 +65,7 @@ func run():
   expect(g.radio_voice.directory.ends_with("voices-en-v2"),"Continuity pack is selected")
  if not partial:
   expect(coverage==source_refs.size(),"Every named English story or live-radio reference has a recording for this JAR")
-  expect(g.radio_voice.clips.size()==(615 if continuity else 475),"Expected count of character dialogue and radio clips")
+  expect(g.radio_voice.clips.size()==(625 if continuity else 475),"Expected count of character dialogue and radio clips")
   if continuity:
    for key in ["6:257","6:284","6:285","6:286","6:287","1:139","13:92","13:228"]:
     expect(not g.radio_voice.clips.has(key),"System-only cue is absent from the ship voice pack: "+key)
@@ -77,7 +77,7 @@ func run():
    if not clip_file.is_empty():
     var clip:=AudioStreamOggVorbis.load_from_file(clip_file)
     if clip!=null and clip.get_length()>.2:decoded+=1
-  expect(decoded==(615 if continuity else 475),"Godot decodes the complete voice pack")
+  expect(decoded==(625 if continuity else 475),"Godot decodes the complete voice pack")
  expect(g.radio_voice.clip_path([0,635])!="","A known English pilot line resolves")
  expect(g.radio_voice.clip_path(["0",635])=="","Non-numeric overrides do not resolve")
  if continuity:
@@ -171,6 +171,35 @@ func run():
   g.radio_voice.stop();g.radio_voice.play_next()
   expect(g.radio_voice.playing and g.radio_voice.pending.is_empty(),"Second phrase plays after the first")
   g.close_page()
+  if continuity:
+   var r=g.world.region
+   var ship=g.session.ship
+   g.session.docked=false
+   r.pressure_hold=false
+   r.player.health.hull=r.player.health.max_hull
+   r.player.depth=ship.minimum_depth
+   ship.cargo_used=0
+   for cue in [9000,9001,9002,9003]:
+    g.reset_mai_radio()
+    if cue==9000:r.player.health.hull=1
+    if cue==9001:r.player.depth=ship.minimum_depth-1
+    if cue==9002:r.player.depth=ship.maximum_depth+1
+    if cue==9003:ship.cargo_used=ship.capacity()
+    g.update_mai_radio(.1)
+    expect(g.page.is_empty() and g.radio_voice.playing and g.mai_announced.has(cue),"Non-blocking warning %d"%cue)
+    g.radio_voice.clear_line()
+    g.update_mai_radio(40.)
+    expect(not g.radio_voice.playing,"No looping warning %d"%cue)
+    r.player.health.hull=r.player.health.max_hull
+    r.player.depth=ship.minimum_depth
+    ship.cargo_used=0
+   g.reset_mai_radio()
+   g.notification_time=0
+   r.player.stopped=false
+   r.player.throttle=100
+   r.enemies.clear()
+   g.update_mai_radio(91.)
+   expect(g.page.is_empty() and g.radio_voice.playing and g.mai_last_remark>=9010,"Cruising remark leaves controls live")
   g.world.region.events.clear()
   g.world.region.events.append({"kind":"transmission","entry":{"speaker":3,"text_id":788}})
   g.consume_events()

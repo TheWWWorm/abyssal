@@ -12,6 +12,7 @@ var pending: Array[String] = []
 var allowed := true
 var pilot_female := false
 var verified_layout := false
+var mai_speaking := false
 
 func _ready() -> void:
 	var index := AudioServer.get_bus_index(BUS)
@@ -101,6 +102,16 @@ func clip_path(ref: Variant) -> String:
 		return ""
 	var voice: int=ref[0]
 	var id: int=ref[1]
+	# Engine commentary has no corresponding string in the imported game.
+	if voice==1 and (id in range(9000,9004) or id in range(9010,9016)):
+		var file: String="s01_t%04d.ogg"%id
+		var row=clips.get("1:%d"%id)
+		if directory!="res://private_voice" and row is Dictionary and row.get("file")==file:
+			var local:=directory.path_join(file)
+			if FileAccess.file_exists(local):return local
+		# Older local dialogue packs predate these ten recordings.
+		var bundled:="res://private_voice/"+file+".bin"
+		return bundled if FileAccess.file_exists(bundled) else ""
 	if voice<0 or voice>14 or id<=0 or id>=source_strings.size():
 		return ""
 	var record = clips.get("%d:%d"%[voice,id])
@@ -128,6 +139,7 @@ func play_line(refs: Array) -> bool:
 	clear_line()
 	pending=line_paths(refs)
 	if pending.is_empty():return false
+	mai_speaking=refs[0][0]==1
 	play_next()
 	return playing
 
@@ -143,6 +155,7 @@ func play_next() -> void:
 		return
 
 func clear_line() -> void:
+	mai_speaking=false
 	stop()
 	stream=null
 	pending.clear()

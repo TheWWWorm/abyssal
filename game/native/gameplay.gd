@@ -310,6 +310,13 @@ var waypoint_edge := true
 ## Settings > Display: the original's cargo, shield and hull bars as well.
 var retro := true
 var flight_ms := 0
+var mai_rng := RandomNumberGenerator.new()
+var mai_quiet := 0.0
+var mai_cruise := 0.0
+var mai_next_remark := 90.0
+var mai_last_remark := -1
+var mai_announced := {}
+var mai_cooldown := {}
 ## Which Controls page is open. Empty is the list of sections itself.
 var freeze_view
 var layout_editor
@@ -1061,7 +1068,9 @@ func flight_frame(delta: float) -> void:
 			if page.is_empty():
 				flight_ms+=int(delta*1000)
 				check_stream_proximity()
-				if page.is_empty() and not session.demo_mode:check_flight_hints()
+				if page.is_empty() and not session.demo_mode:
+					check_flight_hints()
+					if page.is_empty():update_mai_radio(minf(delta,.1))
 				if stream_exit_active:
 					var exit_local: Vector3=stream_exit_frame.affine_inverse()*world.region.player.pose.godot_transform().origin
 					if absf(exit_local.z)>view.player_model.solid_bounds().size.length():
@@ -1758,6 +1767,7 @@ func apply_demo() -> void:
 	if not session.demo_mode:return
 	demo_outfit.apply(session)
 	clear_notices();flight_ms=0;stream_prompted=false;stream_exit_active=false
+	reset_mai_radio()
 	# Restarting the range teleports the hull; its old wake belongs to the
 	# previous run even when the same ship model remains selected.
 	view.combat.reset()
@@ -2621,6 +2631,7 @@ func depart() -> void:
 	else: notice(world.message)
 func begin_departure() -> void:
 	flight_ms=0
+	reset_mai_radio()
 	departure_elapsed=0;departure_destination=-1;departure_route="station"
 	open_page(tr("Departing"),"departure");overlay.hide()
 	world.region.player.throttle=100
@@ -3882,6 +3893,53 @@ func say_hint(key: String,text: String,voice_id: int = -1) -> bool:
 	session.hints_said[key]=true
 	show_dialogue([{"speaker":"M.A.I.","portrait":[-1],"text":text,"voice_refs":[[1,voice_id]] if voice_id>0 else []}],close_page)
 	return true
+func reset_mai_radio() -> void:
+	mai_announced.clear()
+	mai_cooldown.clear()
+	mai_cruise=0.
+	mai_quiet=0.
+	hold_full_seen=false
+
+func update_mai_radio(delta: float) -> void:
+	# Real flight seconds, independent of time acceleration and simulation RNG.
+	var r=world.region
+	if r==null or r.failed or r.cinematic() or r.pending_mission!=null or r.pressure_hold:return
+	var player=r.player
+	var health=player.health
+	if health.hull<=0:return
+	var ship=session.ship
+	var alarms: Dictionary={
+		9000:health.hull*4<=health.max_hull,
+		9001:player.depth<ship.minimum_depth,
+		9002:player.depth>ship.maximum_depth,
+		9003:hold_full_seen or (ship.capacity()>0 and ship.cargo_used>=ship.capacity())
+	}
+	mai_quiet=maxf(0.,mai_quiet-delta)
+	for id in alarms:
+		if not alarms[id]:mai_announced.erase(id)
+		if mai_cooldown.has(id):mai_cooldown[id]=maxf(0.,mai_cooldown[id]-delta)
+	if radio_voice.playing or not radio_voice.allowed or mai_quiet>0:return
+	for id in alarms:
+		if not alarms[id] or mai_announced.has(id) or mai_cooldown.get(id,0.)>0:continue
+		mai_announced[id]=true
+		mai_cooldown[id]=30.
+		if id==9003:hold_full_seen=false
+		if radio_voice.play_line([[1,id]]):
+			mai_quiet=5.
+			mai_cruise=0.
+		return
+	if alarms[9000] or alarms[9001] or alarms[9002] or player.stopped or player.throttle<5:return
+	mai_cruise+=delta
+	if mai_cruise<mai_next_remark or notification_time>0:return
+	var context:=discord_context()
+	if context.combat or context.fishing or context.transit:return
+	var remark:=mai_rng.randi_range(9010,9015)
+	if remark==mai_last_remark:remark=9010+(remark-9009)%6
+	mai_last_remark=remark
+	mai_cruise=0.
+	mai_next_remark=mai_rng.randf_range(105.,180.)
+	radio_voice.play_line([[1,remark]])
+
 func check_flight_hints() -> void:
 	"""What M.A.I. says once, the first time it comes up in the water: the
 	gate, the dock, the radiation and the pressure, the booster she wants,
@@ -3893,12 +3951,20 @@ func check_flight_hints() -> void:
 		if say_hint("gate",keyed_text(342),342):return
 	if flight_ms>20000 and world.dock_denial().is_empty() and (world.in_docking_area() or Vector3(r.player.pose.origin[0],r.player.pose.origin[1],r.player.pose.origin[2]).length()<25000):
 		if say_hint("dock",keyed_text(343),343):return
-	if r.player.depth<session.ship.minimum_depth and say_hint("radiation",session.text(344),344):return
-	if r.player.depth>session.ship.maximum_depth and say_hint("pressure",session.text(345),345):return
+	# Environmental warnings play over the dive. Keep the localized guidance
+	# available as a notice without opening a blocking dialogue card.
+	if gameplay_hints:
+		var danger: String="radiation" if r.player.depth<session.ship.minimum_depth else ("pressure" if r.player.depth>session.ship.maximum_depth else "")
+		if danger!="" and not session.hints_said.has(danger):
+			session.hints_said[danger]=true
+			notice(session.text(344 if danger=="radiation" else 345))
+			return
 	if chapter>14 and flight_ms>20000 and session.ship.boost_cooldown<=0 and r.enemies.is_empty():
 		if say_hint("booster",session.text(347),347):return
 	if int(session.counters.i)==1 and say_hint("escaped",session.text(348),348):return
-	if hold_full_seen and chapter!=7 and r.mission.kind!=1 and say_hint("hold",session.text(349),349):return
+	if hold_full_seen and gameplay_hints and chapter!=7 and r.mission.kind!=1 and not session.hints_said.has("hold"):
+		session.hints_said["hold"]=true
+		notice(session.text(349))
 func check_dock_hints() -> void:
 	"""What the station has to say on arrival (ch.d): the booster's card the
 	first time one is aboard, the two story asides of chapters 16 and 18,

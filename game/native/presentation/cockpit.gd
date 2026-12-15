@@ -283,6 +283,7 @@ func refresh(game,delta: float) -> void:
 	var heading:=fposmod(rad_to_deg(atan2(forward.x,-forward.z)),360)
 	var home:=pose.basis.inverse()*-pose.origin
 	data={
+		"mai_live":game.radio_voice.playing and game.radio_voice.mai_speaking,
 		"prompt":game.dock_prompt.text if game.dock_prompt.visible else "",
 		"travel":game.travel_status.text if game.travel_status.visible else "",
 		"notice":game.message.text if game.page.is_empty() and game.notification_time>0 else "",
@@ -368,8 +369,15 @@ func draw_instruments() -> void:
 	if mai_face!=null:
 		var size:=mai_face.get_size()
 		size*=272./maxf(size.x,size.y)
-		dial.draw_texture_rect(mai_face,Rect2(Vector2(1840,671)-size*.5,size),false)
+		# The radio portrait leaves empty space to the left of her face.
+		var origin:=Vector2(1840,671)-size*Vector2(.68,.5)
+		dial.draw_texture_rect(mai_face,Rect2(origin,size),false)
 	label_at(Vector2(1700,854),"M.A.I.",42,MINT,280,HORIZONTAL_ALIGNMENT_CENTER)
+	if data.mai_live:
+		dial.draw_circle(Vector2(1738,840),10,GOLD)
+		for i in 4:
+			var height:=10.+22.*absf(sin(i*1.7+Time.get_ticks_msec()*.008))
+			dial.draw_rect(Rect2(1918+i*10,840-height*.5,6,height),MINT)
 	var row_height:=minf(49,286.0/maxi(1,lines.size()))
 	for i in lines.size():
 		var ink:=GOLD if i==1 or i>=objective_rows else (dim if i==0 else pale)
