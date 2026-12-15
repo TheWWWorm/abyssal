@@ -74,6 +74,8 @@ def speech(t, i):
         t=re.sub(r"(?<![\w.])(["+"".join(mp)+r"])(?!\w)",lambda m: mp[m[1]],t)
         t=t.replace("pressing key your boost control","using your boost control").replace("Help key for help","Use the station's Help action").replace("press the station's Help action","use the station's Help action")
     t=t.replace("$"," credits ").replace("Brillant!","Brilliant!")
+    # Match the subtitle correction in content.gd without changing the source hash.
+    if i==639:t=t.replace("be carful","be careful")
     return re.sub(r"\s+"," ",t).strip()
 def mood(s,i,t,contexts):
     ch,phase=contexts[0]; low=t.lower()
@@ -96,14 +98,24 @@ for (s,i),contexts in list(ids.items()):
 out=a.content/a.voice_dir; out.mkdir(exist_ok=True)
 parts=out/"parts";parts.mkdir(exist_ok=True)
 tasks=[]
+# Keep nonverbal sounds separate from any following dialogue. The Base
+# clone reads the spelling aloud and ignores acting instructions.
+REACTIONS={
+    "10:647": ("Ahhhh!!!",651,28,"Adult man, rough and slightly nasal mid-low radio voice. A sudden loud raw scream of pain, breath catches and breaks into a ragged growl. One sustained open vowel, no words, no music."),
+    "11:936": ("Ugh!",936,23,"Adult male medium baritone with rounded vowels. A sudden short strained grunt of frustration, low, breathy, pained and exasperated. No words."),
+    "9:1030": ("Aah!!",1032,23,"Older man with a rough low male baritone. A furious loud agonized yell, raspy and powerful, one open vowel, no words."),
+}
+RETAKES={"1:639",*REACTIONS}
 for (s,i),contexts in ids.items():
     if a.only_ids and i not in a.only_ids:continue
     text=speech(st[i],i)
     if not text:continue
     k=f"{s}:{i}"; dest=f"s{s:02d}_t{i:04d}.ogg"
     prompt="Keep the fixed reference speaker. "+mood(0 if s==14 else s,i,st[i],contexts)
+    reaction=REACTIONS.get(k) if re.match(r"^a+r+g+h!+",text,re.I) else None
+    if reaction:text=re.sub(r"^a+r+g+h!+\s*","",text,flags=re.I)
     # Length-bounded scenes keep pronunciation stable and allow resuming a bake.
-    phrases=re.split(r"(?<=[.!?])\s+",text)
+    phrases=re.split(r"(?<=[.!?])\s+",text) if text else []
     chunks=[]
     for phrase in phrases:
         words=phrase.split()
@@ -113,13 +125,24 @@ for (s,i),contexts in ids.items():
         for piece in sub:
             if chunks and len((chunks[-1]+" "+piece).split())<=48:chunks[-1]+=" "+piece
             else:chunks.append(piece)
+    if reaction:chunks.insert(0,reaction[0])
     if not chunks:continue
-    tasks.append(dict(key=k,path=dest,speaker=s,id=i,source_sha=hashlib.sha256(st[i].encode()).hexdigest(),prompt=prompt,parts=chunks,contexts=contexts))
+    tasks.append(dict(key=k,path=dest,speaker=s,id=i,source_sha=hashlib.sha256(st[i].encode()).hexdigest(),prompt=prompt,parts=chunks,contexts=contexts,reaction=reaction))
+def part_path(t,n):
+    # Invalidate old spoken takes on a resumed bake.
+    version="_v2" if t["key"] in RETAKES else ""
+    return parts/(t["path"].replace(".ogg",f"{version}_{n}.ogg"))
+def ready(t):
+    dest=out/t["path"]
+    if not dest.is_file():return False
+    if t["key"] not in RETAKES:return True
+    stamp=dest.stat().st_mtime_ns
+    return all(p.is_file() and stamp>=p.stat().st_mtime_ns for p in (part_path(t,j) for j in range(len(t["parts"]))))
 def write_manifest():
     found={}
     for task in tasks:
         fp=out/task["path"]
-        if fp.is_file():
+        if ready(task):
             found[task["key"]]={"file":fp.name,"sha":task["source_sha"]}
     manifest=out/"voice_manifest.json"
     temp=out/"voice_manifest.new"
@@ -162,18 +185,6 @@ for start in range(0,len(cast),5):
         dest=anchors/f"s{s:02d}.wav"
         sf.write(dest,np.asarray(wave,dtype=np.float32)*.75,RATE)
         print("CAST_ANCHOR",s,names[s],round(len(wave)/RATE,2),flush=True)
-if a.clone_model:
-    if model is not None:
-        del model
-        torch.cuda.empty_cache()
-    model=load_model(a.clone_model)
-    prompts=model.create_voice_clone_prompt(
-      ref_audio=[str(anchors/f"s{s:02d}.wav") for s in range(len(cast))],
-      ref_text=[reference_text]*len(cast), x_vector_only_mode=False)
-    print("CAST_REFERENCE_PACK",len(prompts),flush=True)
-else:
-    if model is None:model=load_model(a.model)
-    anchor_vecs=[embed(sf.read(anchors/f"s{s:02d}.wav",dtype="float32")[0]) for s in range(len(cast))]
 def anchored(batch,limit,temperature):
     voices=[t["speaker"] for t,j,txt in batch]
     if a.clone_model:
@@ -208,10 +219,7 @@ def normalize(x,sr,t,words):
     n=min(220,len(x)//4)
     x[:n]*=np.linspace(0,1,n);x[-n:]*=np.linspace(1,0,n)
     return np.concatenate([np.zeros(380,np.float32),x,np.zeros(1560,np.float32)])
-def part_path(t,n):
-    return parts/(t["path"].replace(".ogg",f"_{n}.ogg"))
 def combine(t):
-    if (out/t["path"]).exists():return False
     source=[part_path(t,k) for k in range(len(t["parts"]))]
     if not all(x.is_file() for x in source):return False
     wave=[]
@@ -235,21 +243,44 @@ def combine(t):
     temp.replace(dest)
     print("READY",t["key"],len(merged)/RATE,flush=True)
     return True
+def opening(t):
+    return any(c in {0,1,2,3} or label=="flight guidance or setback" for c,label in t["contexts"])
 todo=[]
 for t in tasks:
-    if (out/t["path"]).exists():continue
+    if ready(t) or (a.opening_only and not opening(t)):continue
     for j,text in enumerate(t["parts"]):
         if part_path(t,j).exists():continue
-        if not re.search(r"\w",text):
+        if j==0 and t["reaction"]:
+            if model is None:model=load_model(a.model)
+            _,seed,limit,style=t["reaction"]
+            torch.manual_seed(seed)
+            waves,sr=model.generate_voice_design(text=text,language="English",instruct=style,
+                max_new_tokens=limit,temperature=.85)
+            wave=waves[0]
+            if t["key"]=="9:1030":
+                # Bring the short yell down into Jack's lower register.
+                wave=np.interp(np.arange(0,len(wave),.79),np.arange(len(wave)),wave)
+            write_ogg(part_path(t,j),normalize(wave,sr,t,1))
+        elif not re.search(r"\w",text):
             write_ogg(part_path(t,j),np.zeros(int(.72*RATE),np.float32))
         else:
             todo.append((t,j,text))
     combine(t)
-def opening(t):
-    return any(c in {0,1,2,3} or label=="flight guidance or setback" for c,label in t["contexts"])
-if a.opening_only:todo=[x for x in todo if opening(x[0])]
 todo.sort(key=lambda x:(not opening(x[0]),int(len(x[2].split())//4),x[0]["speaker"],x[0]["id"],x[1]))
-manifest_cnt=write_manifest()
+if todo:
+    if a.clone_model:
+        if model is not None:
+            del model
+            torch.cuda.empty_cache()
+        model=load_model(a.clone_model)
+        prompts=model.create_voice_clone_prompt(
+          ref_audio=[str(anchors/f"s{s:02d}.wav") for s in range(len(cast))],
+          ref_text=[reference_text]*len(cast), x_vector_only_mode=False)
+        print("CAST_REFERENCE_PACK",len(prompts),flush=True)
+    else:
+        if model is None:model=load_model(a.model)
+        anchor_vecs=[embed(sf.read(anchors/f"s{s:02d}.wav",dtype="float32")[0]) for s in range(len(cast))]
+write_manifest()
 failed=[]
 def render(batch):
     if not batch:return

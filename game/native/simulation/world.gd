@@ -492,6 +492,9 @@ func dock() -> bool:
 		region.completion_candidate.completed=true;region.completion_candidate=null
 	# The station panel says where you are; no notice repeats it over it.
 	cancel_autopilot(); reset_gates(); session.arrive()
+	# Use the same ambient scene as a resumed save. Its new revision also
+	# retires the flight's projectiles, hooks and trails in WorldView.
+	build_docked_view()
 	return true
 func in_docking_area() -> bool:
 	"""Inside the original's docking box, or at the berth."""
@@ -543,6 +546,8 @@ func attach_geography() -> void:
 	for weapon in region.weapons+region.loadout.all_weapons(): weapon.terrain_collision=func(p): return collides_station(p)
 
 func build_docked_view() -> void:
+	if region!=null: region.dispose()
+	previous_render_poses.clear()
 	var state: int = session.rng.state
 	region=Region.new(); region.configure(session); attach_geography(); revision+=1
 	session.rng.state=state

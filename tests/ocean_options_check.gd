@@ -241,6 +241,23 @@ func check_small_fish(game) -> void:
 	game.session.docked=false;abyss.set_atmosphere(game.graphics)
 	expect(game.graphics.small_fish and abyss.fish.visible,"Small fish swim in open water as soon as they are chosen")
 	var fish=abyss.fish
+	var rows := PackedFloat32Array()
+	rows.resize(fish.Accel.FISH_ROWS)
+	var drawn: float=fish.state[25]
+	var saved: PackedVector3Array=fish.headings.duplicate()
+	fish.state[25]=1.0
+	fish.headings[0]=Vector3.RIGHT
+	for tick in 100:
+		var before: Vector3=fish.headings[0]
+		rows[4]=0.0 if tick==0 else -1.0
+		rows[5]=1.0 if tick==0 else 0.0
+		rows[6]=0.0
+		fish.steer_schools(rows,1.0/60)
+		var facing := Vector3(rows[4],0,rows[6]).normalized()
+		expect(before.angle_to(facing)<=fish.TURN_RATE/60+.0001,"A reversing school turns gradually through a stop")
+	expect(fish.headings[0].is_equal_approx(Vector3.LEFT),"A reversing school completes its turn")
+	fish.headings=saved
+	fish.state[25]=drawn
 	var total := 0
 	for count in fish.counts:total+=count
 	expect(fish.multimesh.instance_count==total and fish.multimesh.mesh.get_surface_count()==1,"Every fish is drawn in one batch")

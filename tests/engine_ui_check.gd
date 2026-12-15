@@ -796,10 +796,16 @@ func check_dock_notices(game) -> void:
  game.world.region.events=[];game.world.region.active_transmission=null
  game.world.region.player.pose.origin=berth.duplicate()
  expect(game.world.route_to(game.session.station_id),"Station autopilot engages from the docking approach")
- var arrival_time: int=game.world.region.elapsed_ms
+ var flight=game.world.region
+ game.view.combat.hook_heads.multimesh.visible_instance_count=1
+ var arrival_time: int=flight.elapsed_ms
  game._process(.25);await process_frame
  expect(game.session.docked and not game.world.autopilot,"Autopilot reaches the berth and disengages")
- expect(game.world.region.elapsed_ms-arrival_time==game.world.STEP_MS,"The simulator stops advancing in the frame where autopilot docks")
+ expect(flight.elapsed_ms-arrival_time==game.world.STEP_MS,"The simulator stops advancing in the frame where autopilot docks")
+ # View processing is disabled for this fixture.
+ game.view.view_frame(.016)
+ expect(game.world.region!=flight and game.view.revision==game.world.revision,"The station view replaces the flight on docking")
+ expect(game.view.combat.hook_heads.multimesh.visible_instance_count==0,"Docking clears the last visible hook")
  # Medals won on the way in are announced first, one page each (ch.e), and
  # M.A.I.'s dock remarks after them.
  var announced := 0

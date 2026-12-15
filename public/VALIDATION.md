@@ -1,10 +1,7 @@
-# Abyssal 1.31.0 validation
+# Abyssal 1.31.1 validation
 
-- Engine/editor/export templates: Godot 4.8 stable, official templates.
-- Windows x86-64: tested on real hardware. Imported a user-supplied DEEP 1.0.8 JAR; checked the catch-and-dock flow, save reload, controller/menu behavior, and optional cross-language voice playback.
-- The catch-and-dock defect reproduced on the same pre-release code on both Godot 4.7.2 and 4.8. The fix passed all 21 dock checks with 4.8.
-- Linux x86-64/ARM64, Windows ARM64 and macOS: build exports, not newly verified on this hardware. Desktop packages are unsigned.
-- Browser: separate engine-only export. No dialogue recordings are distributed or played by the browser.
-- No new Android APK: the existing Android release and signing identity were not changed.
-- No original game data, converted cache, English recordings, or Qwen model is included. Import your own DEEP JAR.
-- The legacy custom Windows DLSS/FSR engine patches are not part of the stock 4.8 build. Previous releases remain available.
+Godot 4.8 stable, official export templates. Windows headless regression checks passed for engine UI, travel, ocean options and 774 mission checks across 48 chapters. The tests cover docking with an active harpoon effect, wildlife motion without advancing campaign time, and school reversals. The supplied recordings covered speech only.
+
+The English pack contains 615 synthetic clips. The four retakes were reviewed by ear. A compatible user-supplied DEEP JAR is required. No original JAR, converted cache or model weights are distributed.
+
+Desktop packages are unsigned. The macOS build targets Apple Silicon. Exports do not establish device compatibility. No macOS, ARM hardware or Android handset playthrough was performed.

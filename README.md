@@ -42,9 +42,9 @@ No Godot, Python, Java or Node.js install is needed. On Android, keep Android Sy
 
 ### Please note
 
-- **Windows x86-64 was tested on real hardware for this release.** Windows and macOS packages are unsigned (macOS is not notarized), so the system may warn about or block them. macOS is Apple Silicon only; its 4.8 build was not run on hardware.
+- **Windows x86-64 engine checks ran on Windows with Godot 4.8.** Windows and macOS packages are unsigned (macOS is not notarized), so the system may warn about or block them. macOS is Apple Silicon only; its 4.8 build was not run on hardware.
 - **Linux ARM64 and Windows on ARM** are built but not verified on native hardware.
-- **Android** remains available from the 1.30.0 release. This 4.8 release has no newly signed Android APK.
+- **Android** users can find the latest signed APK in the [release downloads](https://github.com/TheWWWorm/abyssal/releases).
 - **The browser build needs a web host.** Opening `index.html` from disk will not work.
 - Each release's `VALIDATION.md` records exactly what was tested.
 
@@ -89,13 +89,13 @@ Restart after adding files by hand. A file the game cannot read is logged and th
 
 ### English dialogue
 
-The packaged v1.31.0 desktop, Android and browser builds include synthesized English character dialogue by default. Import a compatible DEEP JAR first. The public source tree contains the generator and instructions, not recordings. Desktop builds can also read a local `voices-en-v2` pack beside the imported content cache or executable. On compatible alternate DEEP editions, the same performances play with the selected JAR's own subtitles. An edition whose cue layout differs stays text-only. Cargo receipts, bounty notices, credits and other interface messages are not read aloud.
+The packaged v1.31.x desktop, Android and browser builds include synthesized English character dialogue by default. Import a compatible DEEP JAR first. The public source tree contains the generator and instructions, not recordings. Desktop builds can also read a local `voices-en-v2` pack beside the imported content cache or executable. On compatible alternate DEEP editions, the same performances play with the selected JAR's own subtitles. An edition whose cue layout differs stays text-only. Cargo receipts, bounty notices, credits and other interface messages are not read aloud.
 
 To generate your own pack, first import your English JAR. Outside the source tree, run the baker against that cache with local Qwen3-TTS 1.7B VoiceDesign and Base models. The baker uses Python with Qwen TTS, CUDA PyTorch, NumPy, SoundFile, and optionally FFmpeg (recommended on Windows). The released engine does not require these tools.
 
     python tools/generate_local_voices.py PATH_TO_ENGLISH_CACHE PATH_TO_VOICE_DESIGN PATH_TO_BASE --ffmpeg PATH_TO_FFMPEG
 
-Or download the standalone local voice tools from the 1.31.0 release and run generate_local_voices.py from that directory. Use an FFmpeg build with the rubberband and libvorbis filters, and install SciPy alongside the Qwen dependencies for the M.A.I. effect. The generator renders English speech locally, omits interface notices, applies M.A.I.'s doubled voice and automatically matches the numbered cues to compatible subtitle editions. For local use, copy only the Ogg files listed in `voice_manifest.json` and the manifest; parts, voice references, model weights and production notes are not needed to play. Keep your JAR, converted cache, model weights, and recordings out of source control. The replay button appears on voiced cards and Options > Audio has an independent dialogue-volume setting.
+Or download the standalone local voice tools from the 1.31.1 release and run generate_local_voices.py from that directory. Use an FFmpeg build with the rubberband and libvorbis filters, and install SciPy alongside the Qwen dependencies for the M.A.I. effect. The generator renders English speech locally, omits interface notices, renders cries separately from spoken dialogue, applies M.A.I.'s doubled voice and automatically matches the numbered cues to compatible subtitle editions. For local use, copy only the Ogg files listed in `voice_manifest.json` and the manifest; parts, voice references, model weights and production notes are not needed to play. Keep your JAR, converted cache, model weights, and recordings out of source control. The replay button appears on voiced cards and Options > Audio has an independent dialogue-volume setting.
 
 To bake your local pack into a self-built runtime instead of using a sidecar, pass its directory with `--voice-pack`:
 

@@ -76,6 +76,8 @@ var obstacles_at := -INF
 var root_boxes := {}
 var last_hull := Vector3.INF
 var hull_motion := Vector3.ZERO
+const TURN_RATE := 2.4 # radians per second
+var headings := PackedVector3Array()
 
 func _init() -> void:
 	var handheld := OS.has_feature("mobile") or OS.has_feature("web")
@@ -116,6 +118,7 @@ func _init() -> void:
 				# and whether the fish swims its own way.
 				chunk.append_array(PackedFloat32Array([1,0,0,0,0,1,0,0,0,0,1,0,slot,rng.randf(),length*rng.randf_range(1.0-spread,1.0+spread),0.0 if kind==SCHOOL else 1.0]))
 			chunks.append(chunk);total+=count
+	headings.resize(kinds.size())
 	for period: Vector3 in PERIODS:tables.append_array(PackedFloat64Array([period.x,period.y,period.z]))
 	for wander: Vector3 in WANDERS:tables.append_array(PackedFloat64Array([wander.x,wander.y,wander.z]))
 	for reach: float in REACH:tables.append(reach)
@@ -194,6 +197,7 @@ func drawn_slots() -> PackedByteArray:
 func forget_block(slot: int) -> void:
 	"""The slot is placed afresh on the next update, as on entering a block."""
 	state[slot*Accel.FISH_SLOT+21]=Accel.FISH_UNKNOWN
+	headings[slot]=Vector3.ZERO
 
 func set_obstacles(boxes: Array) -> void:
 	obstacles.assign(boxes);obstacle_corners.clear()
@@ -237,6 +241,31 @@ func redraw() -> void:
 	multimesh.buffer=buffer
 	multimesh.visible_instance_count=count
 
+func steer_schools(rows: PackedFloat32Array, seconds: float) -> void:
+	# Both accelerators supply instantaneous velocities. Keep the formation's
+	# frame stable through stops and reversals without changing its path.
+	var limit := TURN_RATE*minf(seconds,.1)
+	for slot in kinds.size():
+		if kinds[slot]!=SCHOOL:break
+		if not is_drawn(slot):
+			headings[slot]=Vector3.ZERO
+			continue
+		var r := slot*16+4
+		var velocity := Vector3(rows[r],rows[r+1],rows[r+2])
+		var flat := Vector3(velocity.x,0,velocity.z)
+		var heading := headings[slot]
+		if heading.is_zero_approx():
+			heading=flat.normalized() if flat.length()>.05 else Vector3.FORWARD
+		elif flat.length()>.05:
+			var angle := heading.signed_angle_to(flat,Vector3.UP)
+			heading=heading.rotated(Vector3.UP,clampf(angle,-limit,limit)).normalized()
+		headings[slot]=heading
+		# Keep a forward component even when the school is drifting vertically.
+		var speed := maxf(flat.length(),.45)
+		rows[r]=heading.x*speed
+		rows[r+1]=clampf(velocity.y,-.5*speed,.5*speed)
+		rows[r+2]=heading.z*speed
+
 func update(seconds: float, clock: float, eye: Array, drift: Vector3, current: Vector3, camera_position: Vector3, hull: Vector3, depth: float) -> void:
 	"""eye is the camera in the open world as doubles (abyss.absolute_eye)."""
 	global_transform=Transform3D(Basis.IDENTITY,camera_position)
@@ -261,6 +290,7 @@ func update(seconds: float, clock: float, eye: Array, drift: Vector3, current: V
 	params.append(obstacles.size());params.append_array(obstacle_corners)
 	var result: Array=Accel.fish_update(state,params)
 	state=result[0]
+	steer_schools(result[1],seconds)
 	if result[2][0]>0.0:redraw()
 	data.set_data(data.get_width(),data.get_height(),false,Image.FORMAT_RGBAF,result[1].to_byte_array())
 	data_texture.update(data)

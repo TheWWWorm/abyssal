@@ -48,6 +48,7 @@ def archive_build(folder,target,platform):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output',type=pathlib.Path,required=True)
+    parser.add_argument('--voice-pack',type=pathlib.Path,help='Bundle a generated English pack in every selected runtime')
     parser.add_argument('--version',default='0.1.0-preview.5')
     parser.add_argument('--platform',action='append',choices=['linux','linux-arm64','windows','windows-arm64','macos','web','android'])
     parser.add_argument('--godot',default=shutil.which('godot-4') or shutil.which('godot'))
@@ -81,6 +82,7 @@ def main():
             runtime_args=['--windows-template',str(args.windows_template),'--fsr-sdk',str(args.fsr_sdk)] if platform=='windows' and args.windows_template else []
             if runtime_args and args.streamline:runtime_args+=['--streamline',str(args.streamline)]
             if platform in templates:runtime_args+=['--template',str(templates[platform])]
+            if args.voice_pack:runtime_args+=['--voice-pack',str(args.voice_pack)]
             if platform=='android' and args.android_native_libs:runtime_args+=['--android-native-libs',str(args.android_native_libs)]
             subprocess.run([sys.executable,str(ROOT/'tools/export_game.py'),'--platform',platform,'--output',str(folder),'--release','--godot',args.godot,'--version',args.version,'--version-code',str(args.version_code),*runtime_args],check=True)
             add_documents(folder)

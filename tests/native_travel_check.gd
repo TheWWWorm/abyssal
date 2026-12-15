@@ -49,7 +49,8 @@ func _initialize() -> void:
 			point[axis]=sign*15500
 			expect(not station_body.can_dock(point),"The remake's former 160 m spherical extension is gone")
 	expect(station_body.can_dock([14999,14999,14999]),"Original docking cube corners remain usable beyond a 150 m radial distance")
-	var docking=traveler()
+	# After the story station zero has only stationary algae.
+	var docking=traveler(1)
 	var berth: Array=[]
 	for x in [-14000,-7000,0,7000,14000]:
 		for z in [-14000,-7000,0,7000,14000]:
@@ -58,9 +59,18 @@ func _initialize() -> void:
 	expect(not berth.is_empty(),"Station has a clear docking point")
 	if not berth.is_empty():
 		docking.region.player.pose.origin=berth
+		var flight=docking.region
+		flight.visual_events.append({"duration":1000,"time":flight.elapsed_ms})
 		expect(docking.route_to(docking.session.station_id),"Autopilot can target the current station")
 		docking.update_autopilot()
 		expect(docking.session.docked and not docking.autopilot,"Autopilot docks automatically when the berth is in range")
+		expect(docking.region!=flight and docking.region.visual_events.is_empty(),"Docking discards in-flight effects")
+		var draws: int=docking.session.rng.state
+		var time: int=docking.session.elapsed_ms
+		var positions: Array=docking.region.creatures.map(func(c):return c.pose.origin.duplicate())
+		for i in 10:docking.advance_docked(.1)
+		expect(positions!=docking.region.creatures.map(func(c):return c.pose.origin),"Wildlife swims after a live docking")
+		expect(draws==docking.session.rng.state and time==docking.session.elapsed_ms,"Berth time leaves campaign time and random draws alone")
 	docking.dispose()
 	# Touching the station's hull on docking autopilot docks, as in the
 	# original, wherever the hangar door is.
