@@ -223,6 +223,7 @@
     "game/native/presentation/headlight_rig.gd",
     "game/native/presentation/imported_art.gd",
     "game/native/presentation/imported_surface.gd",
+    "game/native/presentation/mai_commentary.gd",
     "game/native/presentation/ino_alloy.png",
     "game/native/presentation/ino_alloy.png.import",
     "game/native/presentation/ino_panels.png",

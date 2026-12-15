@@ -65,7 +65,7 @@ func run():
   expect(g.radio_voice.directory.ends_with("voices-en-v2"),"Continuity pack is selected")
  if not partial:
   expect(coverage==source_refs.size(),"Every named English story or live-radio reference has a recording for this JAR")
-  expect(g.radio_voice.clips.size()==(625 if continuity else 475),"Expected count of character dialogue and radio clips")
+  expect(g.radio_voice.clips.size()==(655 if continuity else 475),"Expected count of character dialogue and radio clips")
   if continuity:
    for key in ["6:257","6:284","6:285","6:286","6:287","1:139","13:92","13:228"]:
     expect(not g.radio_voice.clips.has(key),"System-only cue is absent from the ship voice pack: "+key)
@@ -77,7 +77,7 @@ func run():
    if not clip_file.is_empty():
     var clip:=AudioStreamOggVorbis.load_from_file(clip_file)
     if clip!=null and clip.get_length()>.2:decoded+=1
-  expect(decoded==(625 if continuity else 475),"Godot decodes the complete voice pack")
+  expect(decoded==(655 if continuity else 475),"Godot decodes the complete voice pack")
  expect(g.radio_voice.clip_path([0,635])!="","A known English pilot line resolves")
  expect(g.radio_voice.clip_path(["0",635])=="","Non-numeric overrides do not resolve")
  if continuity:
@@ -200,6 +200,26 @@ func run():
    r.enemies.clear()
    g.update_mai_radio(91.)
    expect(g.page.is_empty() and g.radio_voice.playing and g.mai_last_remark>=9010,"Cruising remark leaves controls live")
+   var chatter=g.commentary
+   chatter.reset(20)
+   chatter.advance(.1,21,true,true,true)
+   chatter.advance(8.,23,false,false,true)
+   expect(chatter.pending=="","No victory remark while enemies are nearby")
+   chatter.advance(4.,23,false,false,false)
+   expect(chatter.pending=="close_fight","Close call takes precedence over a large fight")
+   chatter.reset(23)
+   chatter.advance(.1,26,false,false,true)
+   chatter.advance(4.,26,false,false,false)
+   expect(chatter.pending=="big_fight","Three defeats in one engagement trigger a reaction")
+   chatter.reset(26)
+   r.events.append({"kind":"notice","text":"Caught","outcome":"close_catch"})
+   g.consume_events()
+   expect(chatter.pending=="close_catch","Close catches reach the radio without pausing")
+   chatter.advance(13.,26,false,false,false)
+   expect(chatter.pending=="","Old reactions expire")
+   for event in chatter.TAKES:
+    var first=chatter.pick(event)
+    expect(first!=chatter.pick(event) and g.radio_voice.clip_path([1,first])!="","Distinct takes for "+event)
   g.world.region.events.clear()
   g.world.region.events.append({"kind":"transmission","entry":{"speaker":3,"text_id":788}})
   g.consume_events()

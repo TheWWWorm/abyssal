@@ -310,7 +310,8 @@ var waypoint_edge := true
 ## Settings > Display: the original's cargo, shield and hull bars as well.
 var retro := true
 var flight_ms := 0
-var mai_rng := RandomNumberGenerator.new()
+var commentary:=preload("res://native/presentation/mai_commentary.gd").new()
+var mai_hit:=false
 var mai_quiet := 0.0
 var mai_cruise := 0.0
 var mai_next_remark := 90.0
@@ -1004,8 +1005,11 @@ func discord_context() -> Dictionary:
 	if region!=null and not session.docked:
 		context["transit"]=view.transit_progress>=0
 		context["fishing"]=region.fishing.any(func(hook):return hook.hooked)
-		context["combat"]=region.enemies.any(func(actor):return actor.state not in [3,4,999] and actor.health.hull>0 and preload("res://native/simulation/npc.gd").within(actor.pose.origin,region.player.pose.origin,55000))
+		context["combat"]=nearby_enemies(region)
 	return context
+
+func nearby_enemies(region) -> bool:
+	return region.enemies.any(func(actor):return actor.state not in [3,4,999] and actor.health.hull>0 and preload("res://native/simulation/npc.gd").within(actor.pose.origin,region.player.pose.origin,55000))
 
 func _process(delta: float) -> void:
 	if session==null: return
@@ -1234,6 +1238,7 @@ func collect_damage_bearings() -> void:
 		if event.kind!="impact" or not event.get("player",false): continue
 		if int(event.time)<=damage_seen_ms: continue
 		damage_feedback.record(camera,Library.point(event.position),here)
+		mai_hit=true
 		damage_seen_ms=maxi(damage_seen_ms,int(event.time))
 	damage_feedback.advance(get_process_delta_time())
 func watch_catches(region) -> void:
@@ -1244,6 +1249,15 @@ func watch_catches(region) -> void:
 	var watch := Callable(self,"catch_in_view")
 	for hook in region.fishing:
 		if hook.visible_to_camera!=watch: hook.visible_to_camera=watch
+		# Only a struggling live fish can escape through the edge of the view.
+		var fish=hook.target
+		if not hook.hooked or fish==null or not fish.is_creature or fish.subdued or fish.nearly_lost:continue
+		var point:=Library.point(fish.pose.origin)
+		if camera.is_position_behind(point):continue
+		var screen:=camera.unproject_position(point)
+		var bounds:=Rect2(ui.position,ui.size)
+		if bounds.has_point(screen) and not bounds.grow(-minf(ui.size.x,ui.size.y)*.09).has_point(screen):
+			fish.nearly_lost=true
 func catch_in_view(point: Array) -> bool:
 	if not is_instance_valid(camera) or not camera.is_inside_tree(): return true
 	var at := Library.point(point)
@@ -2848,7 +2862,9 @@ func consume_events() -> void:
 						session.abandon_contract(); world.region.mission=session.campaign.active; world.region.success=null; world.region.failure=null; world.region.time_limit=0; world.region.failed=false; close_page())
 				button(tr("Reset test area") if session.demo_mode else tr("Reload station checkpoint"),reload_game); button(tr("Main menu"),return_to_menu)
 			_:
-				if entry.kind=="notice" and (entry.text.begins_with("Cannot collect catch") or entry.text==tr("Cannot collect catch · cargo hold is full. Make room at a station.")):hold_full_seen=true
+				if entry.has("outcome"):
+					commentary.react(entry.outcome)
+					if entry.outcome=="cargo_full":hold_full_seen=true
 				notice(tr("%s · %s %dt")%[entry.text,item_name(entry.goods),entry.amount] if entry.has("goods") else entry.text)
 		# Preserve later events until the current dialogue/failure is resolved.
 		if not page.is_empty(): break
@@ -3894,6 +3910,8 @@ func say_hint(key: String,text: String,voice_id: int = -1) -> bool:
 	show_dialogue([{"speaker":"M.A.I.","portrait":[-1],"text":text,"voice_refs":[[1,voice_id]] if voice_id>0 else []}],close_page)
 	return true
 func reset_mai_radio() -> void:
+	commentary.reset(session.counters.f)
+	mai_hit=false
 	mai_announced.clear()
 	mai_cooldown.clear()
 	mai_cruise=0.
@@ -3915,6 +3933,13 @@ func update_mai_radio(delta: float) -> void:
 		9003:hold_full_seen or (ship.capacity()>0 and ship.cargo_used>=ship.capacity())
 	}
 	mai_quiet=maxf(0.,mai_quiet-delta)
+	var new_fight: bool=mai_hit or commentary.fighting or session.counters.f>commentary.last_kills
+	commentary.advance(delta,session.counters.f,mai_hit,alarms[9000],new_fight and nearby_enemies(r))
+	mai_hit=false
+	if not alarms[9001] and not alarms[9002]:
+		if mai_announced.has(9001):commentary.react("below_radiation")
+		if mai_announced.has(9002):commentary.react("safe_pressure")
+	elif commentary.pending in ["below_radiation","safe_pressure"]:commentary.pending=""
 	for id in alarms:
 		if not alarms[id]:mai_announced.erase(id)
 		if mai_cooldown.has(id):mai_cooldown[id]=maxf(0.,mai_cooldown[id]-delta)
@@ -3928,16 +3953,21 @@ func update_mai_radio(delta: float) -> void:
 			mai_quiet=5.
 			mai_cruise=0.
 		return
-	if alarms[9000] or alarms[9001] or alarms[9002] or player.stopped or player.throttle<5:return
+	if alarms[9001] or alarms[9002] or commentary.fighting:return
+	if commentary.pending!="" and not nearby_enemies(r) and view.transit_progress<0:
+		radio_voice.play_line([[1,commentary.pick(commentary.pending)]])
+		mai_quiet=7.
+		mai_cruise=0.
+		return
+	if alarms[9000] or player.stopped or player.throttle<5:return
 	mai_cruise+=delta
 	if mai_cruise<mai_next_remark or notification_time>0:return
 	var context:=discord_context()
 	if context.combat or context.fishing or context.transit:return
-	var remark:=mai_rng.randi_range(9010,9015)
-	if remark==mai_last_remark:remark=9010+(remark-9009)%6
+	var remark:=commentary.pick("cruise")
 	mai_last_remark=remark
 	mai_cruise=0.
-	mai_next_remark=mai_rng.randf_range(105.,180.)
+	mai_next_remark=commentary.rng.randf_range(105.,180.)
 	radio_voice.play_line([[1,remark]])
 
 func check_flight_hints() -> void:

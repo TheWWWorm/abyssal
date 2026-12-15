@@ -254,7 +254,9 @@ func step(delta_ms: int, input: Dictionary={}) -> void:
 		hook.advance(delta_ms)
 		for cue in hook.audio_events: audio_event(cue.kind,cue.position)
 		hook.audio_events.clear()
-		for feedback in hook.feedback:events.append({"kind":"notice","text":feedback})
+		for feedback in hook.feedback:
+			events.append({"kind":"notice","text":feedback,"outcome":"escaped" if hook.escaped_view else ""})
+		hook.escaped_view=false
 		hook.feedback.clear()
 	route.advance(player.pose.origin)
 	for actor in creatures+enemies+friends:
@@ -270,6 +272,8 @@ func step(delta_ms: int, input: Dictionary={}) -> void:
 			if event=="capsule_destroyed": special_destroyed+=1
 			if event in ["caught","cargo_full","salvaged","rescued","meat_collected"]: events.append({"kind":"notice","text":tr("Cannot collect catch · cargo hold is full. Make room at a station.") if event=="cargo_full" else {"caught":tr("Caught"),"salvaged":tr("Salvaged"),"rescued":tr("Rescued"),"meat_collected":tr("Meat Collected")}[event]})
 			# What went into the hold and how much, for the notice to name.
+			if event in ["caught","rescued","salvaged","cargo_full"]:
+				events[-1].outcome="close_catch" if event=="caught" and actor.nearly_lost else event
 			if event in ["caught","meat_collected"] or (event=="salvaged" and actor.loot!=null):
 				events[-1].goods=actor.species if event=="caught" else 18 if event=="meat_collected" else actor.loot.id
 				events[-1].amount=actor.loot.owned if event=="salvaged" else actor.mass

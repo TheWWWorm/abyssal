@@ -20,6 +20,7 @@ var capture_distance := 400
 var tow_speed := 10
 var tow_start_distance := 0
 var feedback: Array[String]=[]
+var escaped_view:=false
 
 func detach(count_miss: bool) -> void:
 	if target!=null:target.release();target.towing=false
@@ -67,6 +68,7 @@ func advance(delta_ms: int) -> void:
 	if target.health.hull<original_hull:
 		feedback.append(tr("Catch lost · target was damaged."));release();return
 	if target.is_creature and not target.subdued and not visible:
+		escaped_view=true
 		feedback.append(tr("Catch lost · keep the target in view until subdued."));release();return
 	var ready := ready_to_tow()
 	towing=ready;target.towing=ready

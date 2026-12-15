@@ -25,6 +25,7 @@ var glass := SubViewport.new()
 var throttle := Node3D.new()
 var dial := Control.new()
 var mai_face: Texture2D
+var mai_video: Texture2D
 var metal := SurfaceTool.new()
 var screens := SurfaceTool.new()
 var lenses := SurfaceTool.new()
@@ -277,7 +278,7 @@ func refresh(game,delta: float) -> void:
 	cover.set_shader_parameter("lamps",lamps)
 	diffuser.set_shader_parameter("lamps",lamps)
 	canopy.set_shader_parameter("lamps",lamps)
-	if data.is_empty():mai_face=game.imported_art.portrait([-1])
+	if data.is_empty():set_mai_face(game.imported_art.portrait([-1]))
 	var ship=game.session.ship
 	var health=player.health
 	var heading:=fposmod(rad_to_deg(atan2(forward.x,-forward.z)),360)
@@ -320,6 +321,30 @@ func meter(p: Vector2,w: float,amount: float,color: Color,divisions:=20) -> void
 	var tip:=p+Vector2(reading,0)
 	dial.draw_colored_polygon([tip+Vector2(-7,-3),tip+Vector2(7,-3),tip+Vector2(0,10)],color)
 	dial.draw_line(tip,tip+Vector2(0,20),color,3,true)
+
+func set_mai_face(face: Texture2D) -> void:
+	mai_face=face
+	if face==null:return
+	# The 40px radio art places the midpoint between the eyes at x=30
+	# and ends at the right earring. Keep the features intact and extend
+	# the missing hair and shoulder from the opposite side of the feed.
+	var source:=face.get_image()
+	var width:=source.get_width()
+	var height:=source.get_height()
+	var center:=roundi(width*.75)
+	var frame_width:=roundi(width*1.2)
+	var frame:=Image.create(frame_width,height,false,Image.FORMAT_RGBA8)
+	for row in height:
+		for col in frame_width:
+			var x:=center+col-frame_width/2
+			var mirror:=clampi(2*center-1-x,0,width-1)
+			var color:=source.get_pixel(mini(x,width-1),row)
+			var edge:=smoothstep(.88,1.,(x+.5)/width)
+			if row>=height*.8:edge=maxf(edge,smoothstep(.75,.87,(x+.5)/width))
+			color=color.lerp(source.get_pixel(mirror,row),edge)
+			color.a*=smoothstep(0.,.17,1.-(row+.5)/height)
+			frame.set_pixel(col,row,color)
+	mai_video=ImageTexture.create_from_image(frame)
 
 func draw_instruments() -> void:
 	if data.is_empty():return
@@ -367,11 +392,10 @@ func draw_instruments() -> void:
 	dial.draw_rect(Rect2(0,690,820,320),panel)
 	dial.draw_rect(Rect2(1664,512,352,384),Color("061b17"))
 	if mai_face!=null:
-		var size:=mai_face.get_size()
-		size*=272./maxf(size.x,size.y)
-		# The radio portrait leaves empty space to the left of her face.
-		var origin:=Vector2(1840,671)-size*Vector2(.68,.5)
-		dial.draw_texture_rect(mai_face,Rect2(origin,size),false)
+		var size:=mai_video.get_size()
+		size*=306./size.y
+		var origin:=Vector2(1840,664)-size*.5
+		dial.draw_texture_rect(mai_video,Rect2(origin,size),false)
 	label_at(Vector2(1700,854),"M.A.I.",42,MINT,280,HORIZONTAL_ALIGNMENT_CENTER)
 	if data.mai_live:
 		dial.draw_circle(Vector2(1738,840),10,GOLD)

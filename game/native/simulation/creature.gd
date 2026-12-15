@@ -43,6 +43,7 @@ var phase := 0
 var struggle_total := 0
 var struggle_remaining := 0
 var struggle_time := 0
+var nearly_lost := false
 var speed := 1.0
 var previous_hull := 0
 var fleeing := false
@@ -88,6 +89,7 @@ func release() -> void:
 	struggle_time=0;fleeing=false;hooked=false;speed=cruise_speed()
 
 func hook(slow_percent: int) -> void:
+	nearly_lost=false
 	# On the line the creature runs, slowed by the harpoon's paralysis.
 	fleeing=true;hooked=true;struggle_time=0
 	speed=Math.f32(cruise_speed()*Math.f32(1.0-Math.f32(float(slow_percent)/100.0)))
