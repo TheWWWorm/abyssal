@@ -74,8 +74,15 @@ def speech(t, i):
         t=re.sub(r"(?<![\w.])(["+"".join(mp)+r"])(?!\w)",lambda m: mp[m[1]],t)
         t=t.replace("pressing key your boost control","using your boost control").replace("Help key for help","Use the station's Help action").replace("press the station's Help action","use the station's Help action")
     t=t.replace("$"," credits ").replace("Brillant!","Brilliant!")
-    # Match the subtitle correction in content.gd without changing the source hash.
-    if i==639:t=t.replace("be carful","be careful")
+    # Keep the imported string as the cue identity, including on older caches.
+    corrections={
+        280:("stations data","station's data"),344:("You shields","Your shields"),
+        345:("your armour don't","your armour doesn't"),637:("MK I","Mark One"),
+        639:("be carful","be careful"),641:("with key the autopilot control","with the autopilot control"),
+        655:("nautilusses","nautiluses"),740:("I you have","If you have"),815:("too see her","to see her"),
+    }
+    if i in corrections:t=t.replace(*corrections[i])
+    if i==641:t=t.replace("StreamS","Streams")
     return re.sub(r"\s+"," ",t).strip()
 def mood(s,i,t,contexts):
     ch,phase=contexts[0]; low=t.lower()
@@ -107,46 +114,46 @@ REACTIONS={
 }
 # Engine-only M.A.I. transmissions. Keep these out of the imported story table.
 flight={
-    9000:"Hull integrity critical. We need repairs.",
-    9001:"Radiation rising. Take us deeper.",
-    9002:"Too much pressure on the hull. Bring us up.",
-    9003:"Cargo hold full. That's all we can carry.",
-    9010:"Hear that hum? I could pick our engines out of a whole fleet.",
-    9011:"Sometimes I switch off the range markers and pretend those lights are stars.",
-    9012:"You know, I've never seen a sunrise. What's it like?",
-    9013:"I keep trying to count the fish. I think some of them come back around.",
-    9014:"It's quiet out here. I like it.",
-    9015:"I checked the course again. Just keeping myself busy.",
-    9020:"That was close. Give me a moment to check the hull.",
-    9021:"We're still here. I wasn't sure we would be.",
-    9022:"Remind me to thank whoever welded those plates.",
-    9023:"I had the distress call ready. Glad I didn't send it.",
-    9024:"Look at all that debris. We made quite a mess.",
-    9025:"I can finally hear our engines again.",
-    9026:"Quite a crowd back there. Nice flying.",
-    9027:"I'll need a little extra space in the log for that one.",
-    9028:"I thought we were going to lose that one.",
-    9029:"Just in time. That fish nearly slipped away.",
-    9030:"That was some fancy steering. We've got it.",
-    9031:"You kept it on the line. Barely.",
-    9032:"Salvage secured. Let's see what it's worth back at the station.",
-    9033:"A little dented, but it's ours now.",
-    9034:"One less wreck for us to run into.",
-    9035:"They're aboard. I'll let them know they're safe.",
-    9036:"Good work. Somebody gets to go home today.",
-    9037:"Rescue complete. Checking on our passengers.",
-    9038:"Radiation levels are back to normal.",
-    9039:"We're below the radiation zone again.",
-    9040:"Pressure's back within tolerance.",
-    9041:"That's better. The hull's stopped creaking.",
-    9042:"There it goes. We'll get the next one.",
-    9043:"That one earned its freedom.",
-    9044:"I think that fish knew exactly what it was doing.",
-    9045:"The further down we go, the more I appreciate a good seal.",
-    9046:"I've been listening to the water. It sounds different in every sector.",
-    9047:"If you ever hear me humming, it's probably the cooling fan.",
-    9048:"Do you think the fish see us as a very strange sort of whale?",
-    9049:"I found a new rhythm in the engine noise. Now I can't unhear it.",
+    9000:"Look at the hull! Get us to a station!",
+    9001:"Radiation! Dive, will you?",
+    9002:"We're too deep! Pull up!",
+    9003:"The hold's full. Where did you intend to put the next one?",
+    9010:"Tell me something. Who taught you to fish?",
+    9011:"I was going to switch myself off for a while. Then I thought you might like that.",
+    9012:"You still want to go home?",
+    9013:"Do you suppose Jack ever goes fishing? I'd love to know what he pays himself.",
+    9014:"How much do you suppose a fisherman earns back home?",
+    9015:"I was just thinking. If you ever sell this ship, I go with you, don't I?",
+    9020:"Next time, would you mind dropping me off at a station first?",
+    9021:"Are you all right? I mean you. I know what condition the ship's in.",
+    9022:"You do remember I'm in here with you?",
+    9023:"And now I suppose you'll tell me you had everything under control.",
+    9024:"All those ships! What on earth did you say to them?",
+    9025:"Well, I hope you agreed on a price per ship.",
+    9026:"You know, I really didn't think you could do that.",
+    9027:"Oh, very nice! Can we go now?",
+    9028:"Oh, you got it! I'd already said goodbye to it.",
+    9029:"Well, that was a long way to go for supper.",
+    9030:"Just how far were you going to follow that fish?",
+    9031:"How much do you think we'd get for it? Be honest.",
+    9032:"Let's have a look. Anything we can sell?",
+    9033:"Oh, I'd have left that where it was.",
+    9034:"Do me a favour. Let me do the bargaining this time.",
+    9035:"They're aboard. Give them a minute, will you?",
+    9036:"There. Now you can ask them what happened.",
+    9037:"You got them out. I'm glad.",
+    9038:"That'll do. We're clear of the radiation.",
+    9039:"Better. Stay down here a while.",
+    9040:"There. Hear the difference?",
+    9041:"The pressure's all right again. You can breathe now.",
+    9042:"Well? Aren't you going to wave?",
+    9043:"I rather liked that one.",
+    9044:"You were supposed to keep an eye on the fish.",
+    9045:"You know what I miss about Gosu? Oh, give me a minute.",
+    9046:"I've been meaning to ask you. Is fishing always this exciting?",
+    9047:"I could take over for a while, if you like.",
+    9048:"Do you ever wonder what they do with all those fish?",
+    9049:"I could read you the job offers again. Starting with the one you should have taken.",
 }
 for cue in flight:ids[1,cue]=[(None,"flight")]
 RETAKES={"1:639",*REACTIONS}
@@ -176,11 +183,12 @@ for (s,i),contexts in ids.items():
 def part_path(t,n):
     # Invalidate old spoken takes on a resumed bake.
     version="_v2" if t["key"] in RETAKES else ""
+    if t["speaker"]==1:version="_"+hashlib.sha256(t["parts"][n].encode()).hexdigest()[:12]
     return parts/(t["path"].replace(".ogg",f"{version}_{n}.ogg"))
 def ready(t):
     dest=out/t["path"]
     if not dest.is_file():return False
-    if t["key"] not in RETAKES:return True
+    if t["key"] not in RETAKES and t["speaker"]!=1:return True
     stamp=dest.stat().st_mtime_ns
     return all(p.is_file() and stamp>=p.stat().st_mtime_ns for p in (part_path(t,j) for j in range(len(t["parts"]))))
 def write_manifest():

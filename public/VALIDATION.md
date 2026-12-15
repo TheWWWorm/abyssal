@@ -1,4 +1,4 @@
-# Abyssal 1.32.2 validation
+# Abyssal 1.33.0 validation
 
 Windows testing used Godot 4.8 stable and an imported Sony Ericsson DEEP data set. The engine UI, gamepad UI and ocean options checks passed. The voice checks decoded all 655 recordings and exercised the four in-flight warnings, combat and catch reactions, and cruising remarks. The cockpit tests compare pane positions with the exterior models and check the forward sightlines and fishing display. The Windows preview was inspected in motion and from multiple angles on all eleven ships.
 
