@@ -275,6 +275,7 @@ const TEXT := {
 	"Clear the debris at the mission waypoint.": "Dọn mảnh vỡ tại điểm nhiệm vụ.",
 	"Clear the minefield": "Rà phá bãi thủy lôi",
 	"Close": "Đóng",
+	"Cockpit": "Buồng lái",
 	"Collect cargo until the required amount is aboard.": "Thu gom hàng đến khi đủ số lượng yêu cầu trên tàu.",
 	"Colonist": "Người định cư",
 	"Colonist stations do not trade: on arrival they take the whole cargo at its floor price. Their job board opens in chapter 9.": "Trạm của người định cư không buôn bán: khi tàu đến, họ nhận toàn bộ hàng hóa theo giá sàn. Bảng hợp đồng của họ mở từ chương 9.",

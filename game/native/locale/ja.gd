@@ -275,6 +275,7 @@ const TEXT := {
 	"Clear the debris at the mission waypoint.": "ミッション地点の残骸を除去してください。",
 	"Clear the minefield": "機雷原を除去",
 	"Close": "閉じる",
+	"Cockpit": "コックピット",
 	"Collect cargo until the required amount is aboard.": "必要な量になるまで積荷を集めてください。",
 	"Colonist": "入植者",
 	"Colonist stations do not trade: on arrival they take the whole cargo at its floor price. Their job board opens in chapter 9.": "入植者のステーションは交易を行いません。到着時に積荷をすべて最低価格で引き取ります。掲示板は第 9 章で開放されます。",

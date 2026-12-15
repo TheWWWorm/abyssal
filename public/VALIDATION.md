@@ -1,7 +1,9 @@
-# Abyssal 1.31.1 validation
+# Abyssal 1.32.0 validation
 
-Godot 4.8 stable, official export templates. Windows headless regression checks passed for engine UI, travel, ocean options and 774 mission checks across 48 chapters. The tests cover docking with an active harpoon effect, wildlife motion without advancing campaign time, and school reversals. The supplied recordings covered speech only.
+Windows testing used Godot 4.8 stable and an imported Sony Ericsson DEEP data set. The engine UI, gamepad UI and ocean options checks passed. The cockpit tests compare pane positions with the exterior models and check the forward sightlines and fishing display. The Windows preview was inspected in motion and from multiple angles on all eleven ships.
 
-The English pack contains 615 synthetic clips. The four retakes were reviewed by ear. A compatible user-supplied DEEP JAR is required. No original JAR, converted cache or model weights are distributed.
+Cockpit seats and equipment layouts are estimates. Window shapes follow the reference models. Other JAR editions can have different geometry.
 
-Desktop packages are unsigned. The macOS build targets Apple Silicon. Exports do not establish device compatibility. No macOS, ARM hardware or Android handset playthrough was performed.
+Each runtime package includes 615 synthesized English clips. Supply your own compatible DEEP JAR. No original JAR, imported cache or voice model weights are distributed.
+
+Desktop packages are unsigned. The macOS package targets Apple Silicon. Exports do not establish device compatibility. No macOS, ARM hardware or Android handset playthrough was performed.

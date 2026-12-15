@@ -27,11 +27,22 @@ const Library = preload("res://scripts/model_library.gd")
 var world
 var content
 var camera: Camera3D
-const CAMERA_NAMES := ["Chase","Front","Starboard","Port"]
+const COCKPIT := 4
+const CAMERA_NAMES := ["Chase","Front","Starboard","Port","Cockpit"]
 static func camera_names() -> Array:
 	"""CAMERA_NAMES in the engine's language."""
-	return [EngineLanguage.translate("Chase"),EngineLanguage.translate("Front"),EngineLanguage.translate("Starboard"),EngineLanguage.translate("Port")]
+	return [EngineLanguage.translate("Chase"),EngineLanguage.translate("Front"),EngineLanguage.translate("Starboard"),EngineLanguage.translate("Port"),EngineLanguage.translate("Cockpit")]
 var camera_mode := 0
+var interior: Node3D
+const CockpitLayout = preload("res://native/presentation/cockpit_layout.gd")
+func in_cockpit() -> bool:
+	return camera_mode==COCKPIT and world!=null and world.session.ship.id>=0 and world.session.ship.id<CockpitLayout.EYES.size() and not world.session.docked \
+		and world.region!=null and world.region.player.health.hull>0 and not world.region.cinematic() \
+		and world.region.cinematic_camera.is_empty() and not cinematic_override and not gate_preview \
+		and transit_progress<0 and departure_progress<0
+
+func forward_view() -> bool:
+	return camera_mode==0 or in_cockpit()
 var boost_fov := true
 const CRUISE_FOV := 65.0
 const BOOST_FOV := 90.0
@@ -378,7 +389,8 @@ func view_frame(delta: float) -> void:
 	if rebuilding:return
 	var region=world.region
 	var boosting: bool=boost_fov and region.player.boost_active and region.player.health.hull>0 and not world.session.docked and not region.cinematic() and transit_progress<0
-	var framed: float=preload("res://native/presentation/display_settings.gd").framed_fov(BOOST_FOV if boosting else CRUISE_FOV,camera.get_viewport().get_visible_rect().size)
+	var inside := in_cockpit()
+	var framed: float=preload("res://native/presentation/display_settings.gd").framed_fov(89.0 if inside else (BOOST_FOV if boosting else CRUISE_FOV),camera.get_viewport().get_visible_rect().size)
 	camera.fov=lerpf(camera.fov,framed,1-exp(-delta*(7.0 if boosting else 4.0)))
 	neighbor_clock+=delta
 	shade_actor_beams()
@@ -386,7 +398,7 @@ func view_frame(delta: float) -> void:
 	previous_time=region.elapsed_ms
 	camera.h_offset=0
 	# A hull that has exploded is gone; its debris is the explosion's own.
-	if player_model!=null: player_model.visible=not world.session.docked and region.player.health.hull>0
+	if player_model!=null: player_model.visible=not inside and not world.session.docked and region.player.health.hull>0
 	var player_pose: Transform3D = world.render_pose(region.player)
 	if player_model!=null:
 		# Brief steering bank is cosmetic; the camera uses the simulation attitude.
@@ -407,11 +419,29 @@ func view_frame(delta: float) -> void:
 		camera_frame.basis=camera_frame.basis*Basis(Vector3.UP,look_offset.x)*Basis(Vector3.RIGHT,look_offset.y)
 	# A lower chase eye keeps the hull clear of the bottom HUD while looking
 	# along the firing line rather than down below the submarine.
-	var desired: Vector3 = camera_frame*([Vector3(0,9,45),Vector3(0,3,-56),Vector3(60,5,0),Vector3(-60,5,0)][camera_mode]*camera_scale)
+	var mode := 0 if camera_mode==COCKPIT else camera_mode
+	var desired: Vector3 = camera_frame*([Vector3(0,9,45),Vector3(0,3,-56),Vector3(60,5,0),Vector3(-60,5,0)][mode]*camera_scale)
+	# Looking around turns the pilot's head without orbiting the hull.
+	if interior!=null:interior.visible=inside
+	if inside:
+		var frame:=player_pose.orthonormalized().translated_local(CockpitLayout.EYES[world.session.ship.id])
+		var seat:=Vector3.ZERO
+		if interior!=null:
+			frame.basis=frame.basis*Basis(Vector3.BACK,interior.heel)
+			var fit: float=CockpitLayout.FIT[world.session.ship.id]
+			interior.global_transform=frame.scaled_local(Vector3.ONE*fit)
+			seat=interior.pilot_offset()
+			camera_frame.basis=frame.basis*Basis(Vector3.BACK,-interior.heel*.38)*Basis(Vector3.UP,look_offset.x)*Basis(Vector3.RIGHT,look_offset.y)
+		# Rotate around the neck. Turning to check a side console leans
+		# the eye toward it, well clear of the seat and headrest.
+		var shoulder:=smoothstep(1.05,2.4,absf(look_offset.x))
+		desired=frame*(CockpitLayout.FIT[world.session.ship.id]*(seat+Vector3(-sin(look_offset.x)*.14-signf(look_offset.x)*shoulder*.19,sin(look_offset.y)*.055+shoulder*.115,shoulder*.047)))
+		camera.near=.045
+	elif previous_camera_mode==COCKPIT:camera.near=.5
 	camera.global_position=desired
 	# Centre the chase view on the hull's firing point. Looking below it made
 	# a centred reticle aim downwards, and projecting that point moved it up.
-	var sight: Vector3=player_pose.origin-camera_frame.basis.z.normalized()*RETICLE_RANGE if camera_mode==0 else camera_frame*(Vector3(0,3 if camera_mode==1 else 5,0)*camera_scale)
+	var sight: Vector3=player_pose.origin-camera_frame.basis.z.normalized()*RETICLE_RANGE if mode==0 else camera_frame*(Vector3(0,3 if mode==1 else 5,0)*camera_scale)
 	camera.look_at(sight,camera_frame.basis.y.normalized())
 	if not region.cinematic_camera.is_empty():
 		camera.global_position=Library.point(region.cinematic_camera)
@@ -518,7 +548,7 @@ func view_frame(delta: float) -> void:
 	camera.v_offset=0.0
 	if jolt_strength>0.0 and not world.session.docked:
 		jolt_strength=maxf(0.0,jolt_strength-delta*JOLT_DECAY)
-		var swing: float=jolt_strength*jolt_strength*JOLT_METRES
+		var swing: float=jolt_strength*jolt_strength*(.018 if inside else JOLT_METRES)
 		var t: float=Time.get_ticks_msec()*.001
 		camera.h_offset+=sin(t*71.0)*swing
 		camera.v_offset=sin(t*59.0+1.3)*swing*.8
@@ -993,6 +1023,10 @@ func looking_around() -> bool:
 func turn_look(relative: Vector2) -> void:
 	# Mouse right swings the camera round to the hull's starboard side, mouse
 	# up lifts it; the pitch stops short of the poles.
+	if in_cockpit():
+		# Mouse right turns the head right; the exterior camera orbits the other way.
+		look_offset=(look_offset-relative).clamp(Vector2(-2.85,-1.49),Vector2(2.85,1.42))
+		return
 	look_offset.x=wrapf(look_offset.x+relative.x,-PI,PI)
 	look_offset.y=clampf(look_offset.y+relative.y,-1.25,1.25)
 
@@ -1019,10 +1053,10 @@ func reticle_point() -> Vector3:
 	return pose.origin-pose.basis.z.normalized()*RETICLE_RANGE
 
 func aim_point(hook: bool=false):
-	# Only the chase camera shows the reticle. The front and side views look
+	# Both forward views show the reticle. The front and side views look
 	# back at, or across, the submarine; with no aim the weapons fire straight
 	# ahead, which is what the original always did.
-	if camera_mode!=0 or departure_progress>=0 or transit_progress>=0 or not world.region.cinematic_camera.is_empty() or looking_around(): return null
+	if not forward_view() or departure_progress>=0 or transit_progress>=0 or not world.region.cinematic_camera.is_empty() or looking_around(): return null
 	var reticle := reticle_point()
 	if camera.is_position_behind(reticle): return null
 	var origin := camera.global_position

@@ -8,6 +8,7 @@ from paths import ROOT
 
 # Exact paths only; imported game images are never distributable inputs.
 ARTWORK = {
+    'game/native/presentation/ino_alloy.png', 'game/native/presentation/ino_panels.png',
     'game/ui/abyssal-icon.png', 'game/ui/abyssal-splash.png', 'game/ui/abyssal-splash-dlss.png',
     'game/ui/abyssal-splash-fsr.png', 'game/ui/vendors/amd-fsr-upscaling-white.png',
     'game/ui/vendors/amd-fsr-frame-generation-white.png',

@@ -373,8 +373,10 @@ func ocean_frame(delta: float) -> void:
 			if lamp.visible and view!=null and view.player_clip_enabled:
 				var plane: Vector4=view.player_clip_plane
 				lamp.visible=Vector3(plane.x,plane.y,plane.z).dot(lamp.global_position)+plane.w>=0.0
-			beams[i].visible=beams_enabled
-			if lamp.visible and beams_enabled:
+			# From between Ino's lamps the exterior scattering cones cover
+			# the windscreen. Keep the actual spotlights and marine snow.
+			beams[i].visible=beams_enabled and not (view!=null and view.in_cockpit())
+			if lamp.visible and beams[i].visible:
 				var pass_shader: Shader=beam_shader(not camera_near_beam(beams[i],camera.global_position))
 				if beams[i].material_override.shader!=pass_shader:beams[i].material_override.shader=pass_shader
 			# Snow uses the same reach map even when the visible cone is hidden.

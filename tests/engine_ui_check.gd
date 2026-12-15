@@ -980,6 +980,51 @@ func check_wheel_throttle(game) -> void:
  release=stop.duplicate();release.pressed=false;Input.parse_input_event(release);await process_frame
  game.touch.mode=0;game.clear_notices();game.set_process(processing)
 
+func check_bridge_glass(cockpit,model) -> void:
+ var lib=preload("res://scripts/model_library.gd")
+ var id: int=cockpit.hull_id
+ var title: String=cockpit.hull_name
+ var actual:=PackedVector3Array()
+ var solid:=PackedVector3Array()
+ for child in cockpit.get_children():
+  if child is MeshInstance3D and child.material_override==cockpit.canopy:
+   actual=child.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+  if child is MeshInstance3D and child.material_override==cockpit.finish:
+   solid=child.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+ expect(not actual.is_empty() and not solid.is_empty(),title+" builds the canopy and frame")
+ var bones: Array=[]
+ for i in model.source.bones.size():
+  for j in int(model.source.bones[i].vertices):bones.append(i)
+ # Check the clipped panes on the original exterior planes, with the
+ # correct bone per face. Large, dark front panes can exceed the light mask.
+ var hull:=PackedVector3Array()
+ for poly in model.source.polygons:
+  var frame: Transform3D=lib.matrix(model.current_bones[bones[poly.indices[0]]])
+  for index in poly.indices:hull.append(frame*lib.point(model.source.vertices,int(index)*3))
+ for i in range(0,actual.size(),3):
+  var center: Vector3=(actual[i]+actual[i+1]+actual[i+2])/3.
+  var point: Vector3=cockpit.Layout.EYES[id]+center*cockpit.Layout.FIT[id]
+  var found:=false
+  for j in range(0,hull.size(),3):
+   var a:=hull[j];var b:=hull[j+1];var c:=hull[j+2]
+   var normal: Vector3=(b-a).cross(c-a).normalized()
+   if absf(normal.dot(point-a))>.001:continue
+   if Geometry3D.segment_intersects_triangle(point+normal*.002,point-normal*.002,a,b,c)!=null:
+    found=true;break
+  expect(found,title+" interior pane lies on its exterior triangle")
+ if id==0:expect(actual.size()==30,"Ino retains all ten exterior glass triangles")
+ for ray in [Vector3(.003,.002,-1),Vector3(-.34,.04,-1),Vector3(.34,.04,-1),Vector3(.01,-.11,-1),Vector3(-.02,.21,-1)]:
+  var clear:=false
+  for i in range(0,actual.size(),3):
+   if Geometry3D.ray_intersects_triangle(Vector3.ZERO,ray,actual[i],actual[i+1],actual[i+2])!=null:
+    clear=true;break
+  expect(clear,title+" forward viewing cone reaches glass "+str(ray))
+ var blocked:=false
+ for i in range(0,solid.size(),3):
+  if Geometry3D.ray_intersects_triangle(Vector3.ZERO,Vector3.FORWARD,solid[i],solid[i+1],solid[i+2])!=null:
+   blocked=true;break
+ expect(not blocked,title+" has an unobstructed view through the reticle")
+
 func check_free_look(game) -> void:
  # Alt or Ctrl with the mouse swings the chase camera round the hull instead
  # of steering, hides the reticle, and lets go when the key is released.
@@ -995,6 +1040,45 @@ func check_free_look(game) -> void:
  expect(absf((mark-pose.origin).dot(-pose.basis.z.normalized())-204.8)<.01 and (mark-pose.origin).cross(-pose.basis.z).length()<.01,"The reticle sits on the hull's line of fire")
  game.view.jolt_strength=0;game.view._process(0);game.layout()
  var centre:Vector2=root.get_visible_rect().get_center()
+ var original_id: int=game.session.ship.id
+ game.perform("cockpit")
+ for id in game.content.data.tables.ships.size():
+  game.session.ship.id=id
+  game.update_cockpit(.04);game.view._process(.04)
+  var title: String=game.content.ship_name(id)
+  expect(game.view.in_cockpit() and game.cockpit.visible and not game.view.player_model.visible,title+" interior replaces the exterior in flight")
+  var exterior=game.view.model(id)
+  check_bridge_glass(game.cockpit,exterior)
+  expect(game.cockpit.mai_face!=null and game.cockpit.mai_face==game.imported_art.portrait([-1]),title+" displays the imported M.A.I. portrait")
+  exterior.free()
+  expect(game.cockpit.hull_id==id and game.cockpit.hull_name==title.to_upper(),title+" selects its own bridge")
+  expect(game.cockpit.get_world_3d()==game.camera.get_world_3d() and game.camera.global_position.distance_to(game.cockpit.global_position)<.01,title+" pilot and cockpit share the ocean scene")
+  expect(game.camera.unproject_position(mark).distance_to(centre)<.1,title+" looks through the forward reticle")
+  game.update_markers()
+  expect(game.marker_layer.get_parent()==game.contact_canvas and game.cockpit.projector.visible,title+" projects markers behind the window frame")
+  var pane:=Rect2(Vector2.ZERO,Vector2(game.contact_canvas.size))
+  for marker in game.markers:
+   if marker.visible:
+    var area:=Rect2(game.contact_canvas.canvas_transform*marker.position,marker.size*marker.scale)
+    expect(pane.encloses(area),title+" keeps the entire contact label on the glass")
+ game.session.ship.id=original_id
+ game.update_cockpit(.04);game.view._process(.04)
+ var region=game.world.region
+ var hooks: Array=region.fishing
+ var feedback: int=game.fishing_feedback
+ var hook=load("res://native/simulation/fishing.gd").new()
+ hook.target=load("res://native/simulation/creature.gd").new()
+ hook.target.struggle_total=5000;hook.target.struggle_remaining=3000;hook.hooked=true
+ region.fishing=[hook];game.fishing_feedback=game.SettingsMenu.FishingFeedback.BOTH
+ game.update_catch_feedback(region,true);game.update_catch_counter();game.update_cockpit(.1)
+ expect(not game.struggle.visible and not game.catch_counter.visible and "%" in game.cockpit.data.bank,"Cockpit shows catch progress on the CRT without overlaying the line or countdown")
+ region.fishing=hooks;game.fishing_feedback=feedback;game.update_catch_feedback(region,false)
+ var cabin: Transform3D=game.cockpit.global_transform
+ game.view.look_held=true;game.view.turn_look(Vector2(PI/2,0));game.view._process(.04)
+ expect(game.cockpit.global_transform.is_equal_approx(cabin) and -game.camera.global_basis.z.dot(cabin.basis.x)>.99,"Look right turns the head independently of the cabin")
+ game.view.look_held=false;game.perform("camera");game.update_cockpit(.04);game.view._process(.04)
+ expect(game.marker_layer.get_parent()==game.ui and game.crosshair.get_parent()==game.ui,"Chase returns navigation to the HUD")
+ expect(game.view.camera_mode==0 and not game.cockpit.visible and game.view.player_model.visible and is_equal_approx(game.camera.near,.5),"Chase restores the exterior and original near plane")
  expect(game.view.camera.unproject_position(mark).distance_to(centre)<.1,"The chase camera centres the hull's firing point")
  expect(game.crosshair.get_global_rect().get_center().distance_to(centre)<1,"The reticle is centred in the viewport")
  var aim=game.view.aim_point()

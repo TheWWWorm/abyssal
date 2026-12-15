@@ -10,6 +10,8 @@
 *.class
 *.zip
 *.png
+!game/native/presentation/ino_alloy.png
+!game/native/presentation/ino_panels.png
 *.bmp
 *.jpg
 *.jpeg

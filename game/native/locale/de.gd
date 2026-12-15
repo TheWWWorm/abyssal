@@ -275,6 +275,7 @@ const TEXT := {
 	"Clear the debris at the mission waypoint.": "Räume die Trümmer am Missionswegpunkt.",
 	"Clear the minefield": "Minenfeld räumen",
 	"Close": "Schließen",
+	"Cockpit": "Cockpit",
 	"Collect cargo until the required amount is aboard.": "Sammle Fracht, bis die benötigte Menge an Bord ist.",
 	"Colonist": "Kolonisten",
 	"Colonist stations do not trade: on arrival they take the whole cargo at its floor price. Their job board opens in chapter 9.": "Kolonistenstationen handeln nicht: Bei der Ankunft nehmen sie die gesamte Fracht zum Mindestpreis ab. Ihr Auftragsbrett öffnet in Kapitel 9.",

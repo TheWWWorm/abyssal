@@ -2,3 +2,6 @@
 # GitHub's automatic source archives must contain distributable source only.
 public export-ignore
 docs export-ignore
+
+# Web exports split packs at arbitrary byte offsets, sometimes inside text.
+public/*.pck.part* binary

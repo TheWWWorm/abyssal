@@ -38,6 +38,8 @@ Abyssal is a separate game engine, built in Godot, that reads a DEEP JAR you alr
 
 No Godot, Python, Java or Node.js install is needed. On Android, keep Android System WebView enabled and up to date; it runs the offline converter during the first import.
 
+**Cockpit view.** While flying any of the eleven submarines, press **V** to switch between the cockpit and chase view. Hold **Alt** and move the mouse to look around. Release it to recenter. The cockpit is also in the camera cycle (**C** by default) and pause menu. If V is already bound to another control, that binding takes priority.
+
 **Reference wiki:** [abyssal.wwworm.com/wiki](https://abyssal.wwworm.com/wiki/) is an illustrated guide to the whole game, in fifteen languages. It contains spoilers; the in-game **Reference** shows only what your save has reached.
 
 ### Please note
@@ -95,7 +97,7 @@ To generate your own pack, first import your English JAR. Outside the source tre
 
     python tools/generate_local_voices.py PATH_TO_ENGLISH_CACHE PATH_TO_VOICE_DESIGN PATH_TO_BASE --ffmpeg PATH_TO_FFMPEG
 
-Or download the standalone local voice tools from the 1.31.1 release and run generate_local_voices.py from that directory. Use an FFmpeg build with the rubberband and libvorbis filters, and install SciPy alongside the Qwen dependencies for the M.A.I. effect. The generator renders English speech locally, omits interface notices, renders cries separately from spoken dialogue, applies M.A.I.'s doubled voice and automatically matches the numbered cues to compatible subtitle editions. For local use, copy only the Ogg files listed in `voice_manifest.json` and the manifest; parts, voice references, model weights and production notes are not needed to play. Keep your JAR, converted cache, model weights, and recordings out of source control. The replay button appears on voiced cards and Options > Audio has an independent dialogue-volume setting.
+Or download the standalone local voice tools from the 1.32.0 release and run generate_local_voices.py from that directory. Use an FFmpeg build with the rubberband and libvorbis filters, and install SciPy alongside the Qwen dependencies for the M.A.I. effect. The generator renders English speech locally, omits interface notices, renders cries separately from spoken dialogue, applies M.A.I.'s doubled voice and automatically matches the numbered cues to compatible subtitle editions. For local use, copy only the Ogg files listed in `voice_manifest.json` and the manifest; parts, voice references, model weights and production notes are not needed to play. Keep your JAR, converted cache, model weights, and recordings out of source control. The replay button appears on voiced cards and Options > Audio has an independent dialogue-volume setting.
 
 To bake your local pack into a self-built runtime instead of using a sidecar, pass its directory with `--voice-pack`:
 

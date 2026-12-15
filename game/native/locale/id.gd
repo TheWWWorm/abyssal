@@ -275,6 +275,7 @@ const TEXT := {
 	"Clear the debris at the mission waypoint.": "Bersihkan puing di titik misi.",
 	"Clear the minefield": "Bersihkan ladang ranjau",
 	"Close": "Tutup",
+	"Cockpit": "Kokpit",
 	"Collect cargo until the required amount is aboard.": "Kumpulkan kargo hingga jumlah yang diperlukan ada di kapal.",
 	"Colonist": "Kolonis",
 	"Colonist stations do not trade: on arrival they take the whole cargo at its floor price. Their job board opens in chapter 9.": "Stasiun kolonis tidak berdagang: saat tiba, mereka mengambil seluruh kargo dengan harga terendahnya. Papan kontrak mereka dibuka di bab 9.",

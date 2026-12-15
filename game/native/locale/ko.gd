@@ -275,6 +275,7 @@ const TEXT := {
 	"Clear the debris at the mission waypoint.": "임무 경유지의 잔해를 치우세요.",
 	"Clear the minefield": "기뢰밭 제거",
 	"Close": "닫기",
+	"Cockpit": "조종석",
 	"Collect cargo until the required amount is aboard.": "필요한 양을 적재할 때까지 화물을 모으세요.",
 	"Colonist": "이주민",
 	"Colonist stations do not trade: on arrival they take the whole cargo at its floor price. Their job board opens in chapter 9.": "이주민 정거장은 거래하지 않습니다. 도착하면 화물 전체를 최저가에 가져갑니다. 게시판은 챕터 9에 열립니다.",

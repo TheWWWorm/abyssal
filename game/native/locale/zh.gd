@@ -275,6 +275,7 @@ const TEXT := {
 	"Clear the debris at the mission waypoint.": "清除任务路径点的残骸。",
 	"Clear the minefield": "清除雷区",
 	"Close": "关闭",
+	"Cockpit": "驾驶舱",
 	"Collect cargo until the required amount is aboard.": "收集货物，直到船上达到所需数量。",
 	"Colonist": "殖民者",
 	"Colonist stations do not trade: on arrival they take the whole cargo at its floor price. Their job board opens in chapter 9.": "殖民者站点不进行交易：抵达时会以底价收走全部货物。其公告板在第 9 章开放。",

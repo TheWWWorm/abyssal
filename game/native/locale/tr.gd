@@ -275,6 +275,7 @@ const TEXT := {
 	"Clear the debris at the mission waypoint.": "Görev noktasındaki enkazı temizleyin.",
 	"Clear the minefield": "Mayın tarlasını temizle",
 	"Close": "Kapat",
+	"Cockpit": "Kokpit",
 	"Collect cargo until the required amount is aboard.": "Gereken miktar gemiye yüklenene dek kargo toplayın.",
 	"Colonist": "Kolonist",
 	"Colonist stations do not trade: on arrival they take the whole cargo at its floor price. Their job board opens in chapter 9.": "Kolonist istasyonları ticaret yapmaz: varışta tüm kargoyu taban fiyatından alırlar. İş panoları 9. bölümde açılır.",

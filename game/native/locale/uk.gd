@@ -275,6 +275,7 @@ const TEXT := {
 	"Clear the debris at the mission waypoint.": "Розчистіть уламки в точці місії.",
 	"Clear the minefield": "Розчистити мінне поле",
 	"Close": "Закрити",
+	"Cockpit": "Кабіна",
 	"Collect cargo until the required amount is aboard.": "Збирайте вантаж, доки на борту не буде потрібної кількості.",
 	"Colonist": "Колоністи",
 	"Colonist stations do not trade: on arrival they take the whole cargo at its floor price. Their job board opens in chapter 9.": "Станції колоністів не торгують: після прибуття вони забирають увесь вантаж за мінімальною ціною. Їхня дошка контрактів відкривається в розділі 9.",

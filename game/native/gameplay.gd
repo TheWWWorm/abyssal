@@ -40,6 +40,8 @@ var store := Save.new()
 var camera := Camera3D.new()
 var abyss := preload("res://native/presentation/abyss.gd").new()
 var view := View.new()
+const Cockpit = preload("res://native/presentation/cockpit.gd")
+var cockpit: Cockpit
 var dive_audio := preload("res://native/presentation/dive_audio.gd").new()
 var radio_voice := preload("res://native/presentation/radio_voice.gd").new()
 var canvas := CanvasLayer.new()
@@ -145,6 +147,7 @@ class Reticle extends Control:
 var crosshair := Reticle.new()
 var struggle := preload("res://native/presentation/catch_progress.gd").new()
 var catch_counter := Label.new()
+var cockpit_catch := ""
 var fishing_feedback := SettingsMenu.FishingFeedback.BOTH
 var instruments := preload("res://native/presentation/flight_instruments.gd").new()
 var condition := preload("res://native/presentation/ship_condition.gd").new()
@@ -152,6 +155,7 @@ var bank_label := Label.new()
 var pressure_overlay := ColorRect.new()
 var pressure_material := ShaderMaterial.new()
 var marker_layer := Control.new()
+var contact_canvas: SubViewport
 var markers: Array = []
 var marker_by_contact := {}
 var focused_contact := 0
@@ -1139,7 +1143,7 @@ func flight_frame(delta: float) -> void:
 		place_trip_tallies()
 		# The way out of a gate is a camera shot, not the chase view: its centre
 		# is not where the guns point, so the reticle waits for the hand-back.
-		crosshair.visible=view.camera_mode==0 and page.is_empty() and not r.cinematic() and not session.docked and not view.looking_around() and view.transit_progress<0 and view.departure_progress<0
+		crosshair.visible=view.forward_view() and page.is_empty() and not r.cinematic() and not session.docked and not view.looking_around() and view.transit_progress<0 and view.departure_progress<0
 		var touch_auto: bool=touch.automatic_weapons.has("guns")
 		var auto_live: bool=auto_firing() or (touch_auto and (guns_selected() if original_weapons else true))
 		crosshair.set_auto(0 if not (auto_fire or touch_auto) else (2 if auto_live else 1))
@@ -1151,11 +1155,17 @@ func flight_frame(delta: float) -> void:
 		if not dock_prompts:dock_prompt.visible=false
 		dashboard.throttle_keys=[OS.get_keycode_string(key_bindings.throttle_up),OS.get_keycode_string(key_bindings.throttle_down)]
 		dashboard.objective_text=objective_label.get_parsed_text();dashboard.update(world)
+		update_cockpit(delta)
 		if not world.message.is_empty(): notice(world.message); world.message=""
 		# After the view has placed this frame's camera: projected with the
 		# last one, brackets and hull bars trail their ships through a turn.
 		update_markers.call_deferred()
 	update_notices(delta)
+	if page.is_empty() and view.in_cockpit():
+		# Routine flight notices share the objective repeater. Menus and
+		# exceptional warnings still have their own presentation.
+		message.hide()
+		for entry in notice_history:entry.label.hide()
 	if simulated_capture:
 		capture_frames+=1
 		if capture_frames==15: close_page()
@@ -1164,6 +1174,46 @@ func flight_frame(delta: float) -> void:
 			get_viewport().get_texture().get_image().save_png(capture_path if not capture_path.is_empty() else "user://native-world.png"); print("GAMEPLAY_CAPTURE")
 			# Let audio/render resources retire before ending the capture process.
 			var tree:=get_tree();tree.create_timer(.2).timeout.connect(tree.quit);queue_free()
+# Pool the same contact widgets in both views. The small offscreen canvas
+# belongs to gameplay so changing hulls cannot free the widgets with the old cabin.
+func project_markers(inside: bool) -> void:
+	if inside and contact_canvas==null:
+		contact_canvas=SubViewport.new()
+		contact_canvas.disable_3d=true
+		contact_canvas.transparent_bg=true
+		add_child(contact_canvas)
+	if inside and marker_layer.get_parent()==ui:
+		marker_layer.reparent(contact_canvas,false)
+		crosshair.reparent(marker_layer,false)
+		contact_canvas.render_target_update_mode=SubViewport.UPDATE_WHEN_VISIBLE
+	elif not inside and marker_layer.get_parent()!=ui:
+		crosshair.reparent(ui,false)
+		marker_layer.reparent(ui,false)
+		ui.move_child(crosshair,dock_prompt.get_index())
+		ui.move_child(marker_layer,overlay.get_index())
+		contact_canvas.render_target_update_mode=SubViewport.UPDATE_DISABLED
+		place_message()
+
+func update_cockpit(delta: float) -> void:
+	project_markers(view.in_cockpit())
+	if not view.in_cockpit():
+		if cockpit!=null:cockpit.hide()
+		return
+	if cockpit!=null and cockpit.hull_id!=session.ship.id:
+		cockpit.hide()
+		cockpit.queue_free()
+		cockpit=null
+	if cockpit==null:
+		cockpit=Cockpit.new(session.ship.id,content.ship_name(session.ship.id))
+		view.add_child(cockpit);view.interior=cockpit
+	if not cockpit.visible:cockpit.last_forward=Vector3.ZERO
+	cockpit.show()
+	cockpit.refresh(self,delta)
+	dock_prompt.hide();travel_status.hide()
+	for gauge in [classic_frame,condition,instruments,retro_hud,bank_label,hints]:gauge.hide()
+	objective_label.hide()
+	place_trip_tallies()
+
 func collect_damage_bearings() -> void:
 	"""Reads hits the simulation already reported. Each is shown once, and a new
 	region (whose clock restarts) starts over rather than replaying old ones."""
@@ -1192,6 +1242,15 @@ func catch_in_view(point: Array) -> bool:
 	return Rect2(ui.position,ui.size).has_point(camera.unproject_position(at))
 func update_catch_feedback(region, show_feedback: bool) -> void:
 	struggle.hide()
+	cockpit_catch=""
+	if view.in_cockpit():
+		# The right CRT owns fishing feedback while seated.
+		if fishing_feedback==SettingsMenu.FishingFeedback.TIMER:
+			for hook in region.fishing:
+				if hook.hooked and hook.target!=null and hook.target.is_creature and not hook.towing and not hook.ready_to_tow():
+					cockpit_catch=str(hook.target.countdown())
+					break
+		show_feedback=false
 	if fishing_feedback not in [SettingsMenu.FishingFeedback.LINE,SettingsMenu.FishingFeedback.BOTH]:return
 	var phase: float=view.combat.visual_time
 	for hook in region.fishing:
@@ -1201,7 +1260,7 @@ func update_catch_feedback(region, show_feedback: bool) -> void:
 			var cast: Dictionary=struggle.flight(hook.weapon,fraction)
 			if cast.is_empty():continue
 			struggle.present("flight",cast.progress,id,phase,cast.kind)
-			struggle.visible=show_feedback
+			present_catch_progress(show_feedback)
 			break
 		var kind: String="fish" if hook.target.is_creature else "cargo"
 		# Attachment and the first tow step occupy adjacent simulation ticks.
@@ -1211,19 +1270,27 @@ func update_catch_feedback(region, show_feedback: bool) -> void:
 			var seconds := maxf(0,distance-hook.capture_distance)/maxf(1,hook.tow_speed*1000)
 			var initial: float=hook.tow_start_distance if hook.tow_start_distance>0 else distance
 			struggle.present("reel",100.0*(1.0-clampf((distance-hook.capture_distance)/maxf(1,initial-hook.capture_distance),0,1)),id,phase,kind,seconds)
-			struggle.visible=show_feedback
+			present_catch_progress(show_feedback)
 		elif hook.target.is_creature:
 			# The original spends strength once per two-second struggle. Show
 			# that same progress continuously without changing the simulation.
 			var total := maxf(2000,ceilf(hook.target.struggle_total/1000.0)*2000)
 			var remaining := maxf(0,ceilf(hook.target.struggle_remaining/1000.0)*2000-hook.target.struggle_time)
 			struggle.present("struggle",100.0*(1.0-remaining/total),id,phase,kind,remaining*.001)
-			struggle.visible=show_feedback
+			present_catch_progress(show_feedback)
 		break
+func present_catch_progress(show_feedback: bool) -> void:
+	struggle.visible=show_feedback
+	if view.in_cockpit():
+		cockpit_catch="%d%%"%roundi(struggle.value)
+		if fishing_feedback==SettingsMenu.FishingFeedback.BOTH and struggle.stage!="flight":
+			cockpit_catch+="   "+struggle.timer.text
+
 func update_catch_counter() -> void:
 	"""cx displays af's remaining struggle count beside the hooked creature,
 	independently of the scanner. Project after this frame's camera is placed."""
 	catch_counter.hide()
+	if view.in_cockpit():return
 	if fishing_feedback not in [SettingsMenu.FishingFeedback.TIMER,SettingsMenu.FishingFeedback.BOTH]:return
 	if not page.is_empty() or session.docked or world.region==null or world.region.cinematic() or view.transit_progress>=0 or view.departure_progress>=0:return
 	for hook in world.region.fishing:
@@ -1366,6 +1433,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.physical_keycode==key_bindings.fullscreen: toggle_fullscreen()
 		if event.physical_keycode==key_bindings.save: save_game()
 		if not page.is_empty(): return
+		if event.physical_keycode==KEY_V and KEY_V not in key_bindings.values():
+			perform("cockpit")
+			return
 		for action in key_bindings:
 			if action in ["fullscreen","save"]:continue
 			if event.physical_keycode==key_bindings[action]: perform("stop" if action=="throttle_down" and mouse_wheel_throttle else action)
@@ -1519,8 +1589,12 @@ func perform(action: String) -> void:
 			if world.region==null or session.docked or world.region.cinematic():return
 			if world.autopilot:world.cancel_autopilot()
 			world.region.player.stop()
-		"camera":
-			view.camera_mode=(view.camera_mode+1)%4; save_settings(); notice(tr("Camera · %s")%view.camera_names()[view.camera_mode])
+		"camera","cockpit":
+			if action=="cockpit":
+				view.camera_mode=0 if view.camera_mode==View.COCKPIT else View.COCKPIT
+			else:view.camera_mode=(view.camera_mode+1)%View.CAMERA_NAMES.size()
+			view.look_offset=Vector2.ZERO
+			save_settings();notice(tr("Camera · %s")%view.camera_names()[view.camera_mode])
 		"bank":
 			# A shot still waiting for the next tick belonged to the old bank.
 			world.region.loadout.cycle();world.weapon_pending.erase("fire");bank_fire_hold=true
@@ -1598,6 +1672,9 @@ func show_pause() -> void:
 	if not session.demo_mode:iconic(button(tr("Mission journal"),show_journal),"journal")
 	iconic(button(tr("Ship and cargo"),show_ship_status),"cargo")
 	if not session.demo_mode:iconic(button(tr("Profile and medals"),show_profile),"person")
+	if not touch.enabled():
+		var title: String=tr("Chase") if view.camera_mode==View.COCKPIT else tr("Cockpit")
+		iconic(button(tr("Camera · %s")%title,func():perform("cockpit");close_page()),"camera")
 	var freeze := iconic(button(tr("Action freeze"),show_action_freeze),"freeze")
 	freeze.disabled=session.docked or world.region==null
 	freeze.tooltip_text=tr("Freeze the game and move the camera.") if not freeze.disabled else tr("Not available while docked.")
@@ -2061,6 +2138,8 @@ func show_action_freeze() -> void:
 	touch_scroll.scroll=null;touch_scroll.gesture_control=null;touch_scroll.release()
 	# The flight view owns the camera every frame; it has to stand down first.
 	view.process_mode=Node.PROCESS_MODE_DISABLED
+	if cockpit!=null:cockpit.hide()
+	if view.player_model!=null and view.in_cockpit():view.player_model.show()
 	freeze_view=preload("res://native/presentation/action_freeze.gd").new()
 	ui.add_child(freeze_view)
 	freeze_view.z_index=70
@@ -2208,7 +2287,7 @@ func read_settings() -> void:
 		touch_look_sensitivity=setting_number(config,"input","touch_look",0.7,0.2,2.0)
 		dive_audio.music_gain=setting_number(config,"audio","music",0.65,0.0,1.0); dive_audio.effects_gain=setting_number(config,"audio","effects",0.75,0.0,1.0)
 		dive_audio.title_choice=setting_index(config,"audio","title_music",0,2)
-		view.camera_mode=setting_index(config,"view","camera",0,3)
+		view.camera_mode=setting_index(config,"view","camera",0,View.COCKPIT)
 		dive_audio.apply_levels()
 	radio_voice.set_level(setting_number(config,"audio","dialogue",0.93,0.0,1.0),graphics.audio)
 	view.combat.set_enhanced_weapons(SettingsMenu.config_flag(config,"graphics","weapon_effects",true))
@@ -3509,10 +3588,16 @@ func encounter_marker_label() -> String:
 
 func update_markers() -> void:
 	update_catch_counter()
-	if not page.is_empty() or world.region.cinematic() or view.transit_progress>=0:
+	if not page.is_empty() or world.region.cinematic() or view.transit_progress>=0 or (view.in_cockpit() and view.looking_around()):
+		if cockpit!=null:cockpit.projector.hide()
 		for marker in markers: marker.hide()
 		return
 	var region=world.region
+	var inside:=view.in_cockpit()
+	var window_area:=Rect2(Vector2.ZERO,ui.size)
+	if inside:
+		if cockpit==null or contact_canvas==null or not cockpit.visible:return
+		window_area=cockpit.project_contacts(camera,contact_canvas,ui.position).intersection(window_area)
 	focused_contact=focus_creature()
 	var radar: int = session.ship.passive_radar
 	var targets: Array = station_contacts()
@@ -3554,8 +3639,13 @@ func update_markers() -> void:
 		else: assigned[marker_by_contact[key]]=true
 	for index in range(markers.size()-1,-1,-1):
 		if not assigned.has(index): available.append(index)
-	var occupied: Array[Rect2] = [instruments.gauge_rect().grow(24),condition.get_global_rect()]
-	occupied.append_array(retro_hud.bands())
+	var occupied: Array[Rect2] = []
+	if inside:
+		occupied.append(Rect2(crosshair.position,crosshair.size))
+	else:
+		occupied.append(instruments.gauge_rect().grow(24))
+		occupied.append(condition.get_global_rect())
+		occupied.append_array(retro_hud.bands())
 	# Edge marks run down the screen's sides, where the touch buttons are.
 	if touch.enabled() and touch.visible:
 		for id in ["menu","map","time","autopilot","dock","boost","hook","guns","stick","throttle"]:
@@ -3583,6 +3673,7 @@ func update_markers() -> void:
 		# status bands reserved for labels would turn it into an edge mark
 		# sliding along their border while the ship is still in view.
 		var on_screen: bool = not behind and (Rect2(Vector2(ENEMY_MARGIN,ENEMY_MARGIN),ui.size-Vector2.ONE*ENEMY_MARGIN*2) if enemy else Rect2(Vector2(20,160),ui.size-Vector2(200,315))).has_point(screen)
+		if inside:on_screen=not behind and window_area.has_point(screen)
 		if not on_screen and not target.edge: continue
 		if on_screen and target.get("role","")=="creature":
 			var ray:=PhysicsRayQueryParameters3D.create(camera.global_position,position,2)
@@ -3623,13 +3714,20 @@ func update_markers() -> void:
 		if not ranged and caption.is_empty(): caption=detail.trim_prefix("\n");detail=""
 		markers[i].display(caption+(" · " if ranged else ""),RangeText.format_distance(distance) if ranged else "",detail,target.color,float(target.hull) if on_screen else -1.0,picture)
 		if enemy and not on_screen:markers[i].track_enemy(screen,18,true)
+		var scale_factor:=1.
+		if inside:
+			var fit: Vector2=window_area.size/markers[i].size.max(Vector2.ONE)
+			scale_factor=clampf(minf(fit.x,fit.y),.01,1.)
+		markers[i].scale=Vector2.ONE*scale_factor
+		var extent: Vector2=markers[i].size*scale_factor
 		screen+=Vector2(24,12) if on_screen and enemy else Vector2(14,10) if on_screen else Vector2.ZERO
 		screen.x=clampf(screen.x,12,maxf(12,ui.size.x-markers[i].size.x-12))
 		var top: float=ENEMY_MARGIN if on_screen and enemy else 160.0
 		screen.y=clampf(screen.y,top,maxf(top,ui.size.y-markers[i].size.y-(ENEMY_MARGIN if on_screen and enemy else 155.0)))
 		# Keep labels attached to their contacts; suppress overlaps instead of
 		# shuffling them through a stack of unrelated positions on every tick.
-		var area:=Rect2(screen,markers[i].size)
+		if inside:screen=screen.clamp(window_area.position,window_area.position.max(window_area.end-extent))
+		var area:=Rect2(screen,extent)
 		var overlap: bool=dashboard.visible and area.intersects(Rect2(ui.size.x-310,ui.size.y-305,310,305))
 		for previous in (occupied.slice(0,panels) if enemy else occupied):
 			if previous.grow(6).intersects(area):overlap=true;break
@@ -3646,7 +3744,9 @@ func update_markers() -> void:
 				offsets+=[Vector2(block.position.x-area.end.x,0),Vector2(block.end.x-area.position.x,0),Vector2(0,block.end.y-area.position.y)]
 			for offset in offsets+[Vector2(0,-48),Vector2(0,48),Vector2(-180,-48),Vector2(180,-48),Vector2(0,-96)]:
 				var candidate: Vector2 = (screen+offset).clamp(Vector2(12,160),Vector2(maxf(12,ui.size.x-markers[i].size.x-12),maxf(160,ui.size.y-markers[i].size.y-155)))
-				var candidate_area := Rect2(candidate,markers[i].size)
+				if inside:candidate=(screen+offset).clamp(window_area.position,window_area.end-extent)
+				var candidate_area := Rect2(candidate,extent)
+				if inside and not window_area.encloses(candidate_area):continue
 				if not occupied.any(func(previous):return previous.grow(6).intersects(candidate_area)):
 					screen=candidate;area=candidate_area;overlap=false;break
 			if str(target.key) in ["station","waypoint"] or target.get("quest",false):overlap=false
@@ -3656,9 +3756,9 @@ func update_markers() -> void:
 		if enemy:
 			var radius:=18.0
 			if on_screen and view.objects.has(target.key):
-				var extent: float=view.objects[target.key].visual.solid_bounds().size.length()*.3
-				radius=clampf(anchor.distance_to(camera.unproject_position(position+camera.global_basis.x*extent)-ui.position),12,65)
-			markers[i].track_enemy(anchor,radius,not on_screen,not overlap)
+				var reach: float=view.objects[target.key].visual.solid_bounds().size.length()*.3
+				radius=clampf(anchor.distance_to(camera.unproject_position(position+camera.global_basis.x*reach)-ui.position),12,65)
+			markers[i].track_enemy(screen+(anchor-screen)/scale_factor,radius/scale_factor,not on_screen,not overlap)
 	for unused in markers.size():
 		if not shown.has(unused): markers[unused].hide()
 func _exit_tree() -> void:
