@@ -12,6 +12,10 @@ extends RefCounted
 const EngineLanguage = preload("res://native/presentation/engine_language.gd")
 static var templates: Dictionary = {}
 static var missing: Dictionary = {}
+## Models looked for and not found. An animated model asks again at every new
+## pose, and a file lookup there costs a frame on a phone. Forgotten at the
+## start of each dive, so a file added between dives is picked up.
+static var absent: Dictionary = {}
 ## Set by the engine checks, so a test never reads a player's real mods.
 static var only_root := ""
 
@@ -48,8 +52,11 @@ static func model_path(resource: String) -> String:
 	return path if not path.is_empty() else find("models/"+stem+".gltf")
 
 static func has_model(resource: String) -> bool:
-	if missing.get(resource,false): return false
-	return templates.has(resource) or not model_path(resource).is_empty()
+	if missing.has(resource) or absent.has(resource): return false
+	if templates.has(resource): return true
+	if not model_path(resource).is_empty(): return true
+	absent[resource]=true
+	return false
 
 static func template(resource: String) -> Node3D:
 	if templates.has(resource): return templates[resource]

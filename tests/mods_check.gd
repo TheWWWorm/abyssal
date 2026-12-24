@@ -69,6 +69,9 @@ func run():
 	var document := GLTFDocument.new();var state := GLTFState.new()
 	expect(document.append_from_scene(scene,state)==OK and document.write_to_filesystem(state,ProjectSettings.globalize_path(folder.path_join("models/u0.glb")))==OK,"Test glTF written")
 	scene.queue_free()
+	# A dive starts by forgetting what it did not find (gameplay._ready).
+	expect(not Mods.has_model("data/v3d/u0.mbac"),"A missing model is not looked for again within a dive")
+	Mods.absent.clear()
 	expect(Mods.has_model("data/v3d/u0.mbac") and not Mods.has_model("data/v3d/u1.mbac"),"A replacement is found by the imported model's file name")
 	var bounds := AABB(Vector3(-1,-0.5,-3),Vector3(2,1,6))
 	var fitted: Node3D=Mods.instance_model("data/v3d/u0.mbac",bounds)

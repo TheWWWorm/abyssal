@@ -338,6 +338,7 @@ var world_spacing := preload("res://native/simulation/world_spacing.gd").new()
 const Coin=preload("res://native/presentation/coin_glyph.gd")
 func _ready() -> void:
 	FocusMap.attach(get_viewport())
+	preload("res://native/presentation/mods.gd").absent.clear()
 	original_ui_size=get_window().content_scale_size
 	# The first layout below already applies the ratio, so it is read first.
 	aspect_ratio=Display.valid(str(settings_config().get_value("view","aspect_ratio","auto")))
@@ -1233,7 +1234,7 @@ func collect_damage_bearings() -> void:
 	var region = world.region
 	if region==null: return
 	if region.elapsed_ms<damage_seen_ms: damage_seen_ms=-1;damage_feedback.clear()
-	var here: Vector3 = world.render_pose(region.player).origin
+	var here: Vector3 = world.render_origin(region.player)
 	for event in region.visual_events:
 		if event.kind!="impact" or not event.get("player",false): continue
 		if int(event.time)<=damage_seen_ms: continue
@@ -1320,7 +1321,7 @@ func update_catch_counter() -> void:
 		var target=hook.target
 		if not hook.hooked or target==null or not target.is_creature:continue
 		if hook.towing or hook.ready_to_tow() or target.health.hull<=0:continue
-		var at: Vector3=world.render_pose(target).origin
+		var at: Vector3=world.render_origin(target)
 		if camera.is_position_behind(at):continue
 		var screen: Vector2=ui.get_global_transform().affine_inverse()*camera.unproject_position(at)
 		if not Rect2(Vector2.ZERO,ui.size).has_point(screen):continue
@@ -1416,7 +1417,10 @@ func flight_input(seconds: float=0.0) -> Dictionary:
 	if stopping:perform("stop");throttle=0;boost=false
 	var roll := 0.0
 	if world.manual_roll:roll=clampf(float(Input.is_physical_key_pressed(key_bindings.roll_right))-int(Input.is_physical_key_pressed(key_bindings.roll_left))+pad.roll,-1,1)
-	return {"yaw":yaw,"pitch":pitch,"strafe":strafe,"roll":roll,"fire":fire,"guns":guns,"hook":hook,"boost":boost,"throttle":throttle,"mouse_x":mouse_delta.x,"mouse_y":mouse_delta.y,"aim_point":view.aim_point(),"hook_aim":view.aim_point(true)}
+	# Only a shot needs its aim, which is a ray and a test of every actor; one
+	# waiting for the next tick still does.
+	var firing: bool=fire or guns or hook or not world.weapon_pending.is_empty()
+	return {"yaw":yaw,"pitch":pitch,"strafe":strafe,"roll":roll,"fire":fire,"guns":guns,"hook":hook,"boost":boost,"throttle":throttle,"mouse_x":mouse_delta.x,"mouse_y":mouse_delta.y,"aim_point":view.aim_point() if firing else null,"hook_aim":view.aim_point(true) if firing else null}
 func _unhandled_input(event: InputEvent) -> void:
 	if preload("res://native/presentation/reconstruction_dialog.gd").is_open():return
 	if page=="transit": return
@@ -3560,7 +3564,7 @@ func focus_creature() -> int:
 	var best:=0;var score:=INF;var retained_score:=INF
 	for actor in world.region.creatures:
 		if not actor.health.enabled or actor.subdued:continue
-		var point: Vector3=world.render_pose(actor).origin
+		var point: Vector3=world.render_origin(actor)
 		if camera.is_position_behind(point) or point.distance_to(camera.global_position)>650:continue
 		var offset:=camera.unproject_position(point)-ui.position-ui.size*.5
 		var distance:=offset.length()
@@ -3614,6 +3618,11 @@ func encounter_marker_label() -> String:
 	return tr("Mission target")
 
 func update_markers() -> void:
+	var since := FrameProfile.begin()
+	place_markers()
+	FrameProfile.add("Contacts",since)
+
+func place_markers() -> void:
 	update_catch_counter()
 	if not page.is_empty() or world.region.cinematic() or view.transit_progress>=0 or (view.in_cockpit() and view.looking_around()):
 		if cockpit!=null:cockpit.projector.hide()
@@ -3686,7 +3695,7 @@ func update_markers() -> void:
 	var panels:=occupied.size()
 	for target in targets:
 		if shown.size()>=MAX_CONTACT_LABELS and target.get("role","")!="enemy":continue
-		var position: Vector3 = world.render_pose(target.actor).origin if target.has("actor") else target.get("position",preload("res://scripts/model_library.gd").point(target.p))
+		var position: Vector3 = world.render_origin(target.actor) if target.has("actor") else target.get("position",preload("res://scripts/model_library.gd").point(target.p))
 		# Labels sit above station roofs; range is to the station origin, never
 		# to that decorative label anchor. Other contacts use their actual pose.
 		var distance: float = target.get("distance_position",position).distance_to(preload("res://scripts/model_library.gd").point(region.player.pose.origin))

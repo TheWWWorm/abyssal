@@ -70,6 +70,10 @@ var rendered_modern := true
 var rendered_pack := false
 var neighbors: Dictionary = {}
 var neighbor_clock := 0.0
+## The station being built or promoted, a few modules a frame: whole stations
+## took up to 40 ms of a single frame on a phone.
+var pending_station := {}
+const STREAM_BUDGET_USEC := 2000
 ## The title's backdrop close to the station, for the graphics measurement.
 var backdrop_close := false
 var player_model
@@ -212,6 +216,10 @@ func rebuild() -> void:
 	previous_particle_fraction=world.accumulator
 	if keep_scene:
 		var shift: Vector3=rendered_anchor-world.geography.anchor
+		if not pending_station.is_empty():
+			# Entering the station still being streamed: complete it first.
+			if pending_station.id==world.session.station_id:advance_pending_station()
+			elif not neighbors.has(pending_station.id):pending_station.root.position+=shift
 		for entry in neighbors.values():entry.root.position+=shift
 		if rendered_station!=world.session.station_id:
 			# Keep both the old station and its gate at their world positions.
@@ -244,6 +252,7 @@ func rebuild() -> void:
 						add_station_collision(node);add_station_lights(node)
 				incoming.root.queue_free();neighbors.erase(world.session.station_id)
 	else:
+		if not pending_station.is_empty():pending_station.root.queue_free();pending_station={}
 		for entry in neighbors.values(): entry.root.queue_free()
 		neighbors={}
 		for node in station_nodes: node.queue_free()
@@ -555,7 +564,7 @@ func view_frame(delta: float) -> void:
 	previous_camera_mode=camera_mode
 	# Region entry rebases local coordinates. Measure streaming distances only
 	# after the camera has moved into the new frame, including transit shots.
-	if neighbor_clock>0.1: neighbor_clock=0; stream_neighbors()
+	if not pending_station.is_empty() or neighbor_clock>0.1: neighbor_clock=0; stream_neighbors(STREAM_BUDGET_USEC)
 	update_berth()
 	shadow_clock+=delta
 	if shadow_clock>=SHADOW_INTERVAL: shadow_clock=0; choose_shadowed_lamps()
@@ -772,7 +781,12 @@ func animate_model(node,delta: float,power: float,opening: float=0.0) -> void:
 	if node.replacement!=null and node.replacement.has_meta("motion"):
 		node.replacement.get_meta("motion").animate(delta,power,opening)
 
-func stream_neighbors() -> void:
+func stream_neighbors(budget_usec: int=0) -> void:
+	"""Loads, promotes or drops one station. With a budget the work is spread
+	over the following calls; without one it is complete on return."""
+	if not pending_station.is_empty():
+		advance_pending_station(budget_usec)
+		if budget_usec>0:return
 	var global_eye: Vector3 = camera.global_position+world.geography.anchor
 	var wanted: Array = []
 	var distances := {}
@@ -792,47 +806,72 @@ func stream_neighbors() -> void:
 			if neighbors[id].detail==detailed:continue
 			# Retain the same imported mesh and animation on both sides of the band.
 			# Only lighting/collision changes; no silhouette or material swap.
+			if detailed:
+				pending_station={"id":id,"root":neighbors[id].root,"visuals":neighbors[id].root.get_children().filter(func(node):return node is Model and int(node.record.id)!=15),"next":0}
+				advance_pending_station(budget_usec)
+				break
 			for visual in neighbors[id].root.get_children():
 				if visual is Model and int(visual.record.id)==15:continue
-				if detailed:
-					visual.set_full_detail(true)
-					add_station_collision(visual)
-					if int(visual.record.id)>=3300:add_station_lights(visual)
-				else:
-					# The lamp points keep their lights: those fade out with
-					# distance on their own, and come back with the band.
-					for detail in visual.find_children("*","StaticBody3D",true,false)+visual.find_children("*","Light3D",true,false):
-						if detail.get_parent().name!="Lamp":detail.queue_free()
-					visual.remove_meta("station_lights")
-			neighbors[id].detail=detailed
+				# The lamp points keep their lights: those fade out with
+				# distance on their own, and come back with the band.
+				for detail in visual.find_children("*","StaticBody3D",true,false)+visual.find_children("*","Light3D",true,false):
+					if detail.get_parent().name!="Lamp":detail.queue_free()
+				visual.remove_meta("station_lights")
+			neighbors[id].detail=false
 			break
-		var root := Node3D.new();add_child(root)
+		# Hidden until every module stands; it then fades in as one.
+		var root := Node3D.new();root.visible=false;add_child(root)
 		root.position=Library.point(world.station_origin(id))-world.geography.anchor
 		var body=preload("res://native/simulation/station_body.gd").new();body.configure(world.session.stations[id],world.session.is_colonist_station(id),world.region.sine,world.session.data.get("station_geometry",{}))
-		var separation:=StationSeparation.new()
-		for part in body.parts:
-			# Distant stations reuse the compact source mesh with the selected
-			# material pack. Full models, light rigs and triangle colliders are near-only.
-			var visual=model(int(part.model_id),part.frame_ms,root,detailed)
-			if visual==null:continue
-			var pose=preload("res://native/simulation/ship_transform.gd").new();pose.math.sine_table=world.region.sine;pose.set_euler(0,part.yaw,0);pose.origin=part.origin
-			# Trimmed as rebuild() trims the current station, module for module:
-			# arriving over open water promotes these nodes to the current station.
-			visual.transform=separation.place(visual.source,Model.station_transform(pose.godot_transform()));visual.set_meta("station_shift",separation.shifts[-1])
-			visual.set_stream_visibility(0.0)
-			if detailed:
-				add_station_collision(visual)
-				if int(part.model_id)>=3300:add_station_lights(visual)
-			visual.configure_station(part)
-			# Far stations are seen by their windows and lamps (Enhanced).
-			if modern_graphics:StationGlow.attach(visual)
-		# Nearby stations are landmarks, not active transit destinations. Their
-		# gates used to pop in and out at the station stream boundary, sometimes
-		# putting several portals beside one station. Only the current region's
-		# gate (and the one retained briefly through a transfer) is drawn.
-		if neighbors.has(id):neighbors[id].root.queue_free()
-		neighbors[id]={"root":root,"detail":detailed,"age":0.0}
+		pending_station={"id":id,"root":root,"parts":body.parts,"separation":StationSeparation.new(),"detail":detailed,"next":0}
+		advance_pending_station(budget_usec)
 		break
+
+func advance_pending_station(budget_usec: int=0) -> void:
+	"""Continues the pending station by at least one module, until the budget is
+	spent; without a budget, to the end."""
+	var started := Time.get_ticks_usec()
+	var pending := pending_station
+	var promoting: bool=pending.has("visuals")
+	var work: Array=pending.visuals if promoting else pending.parts
+	while pending.next<work.size():
+		var item=work[pending.next]
+		pending.next+=1
+		if promoting:promote_station_module(item)
+		else:build_station_module(item,pending)
+		if budget_usec>0 and pending.next<work.size() and Time.get_ticks_usec()-started>=budget_usec:return
+	pending_station={}
+	if promoting:
+		if neighbors.has(pending.id):neighbors[pending.id].detail=true
+		return
+	# Nearby stations are landmarks, not active transit destinations. Their
+	# gates used to pop in and out at the station stream boundary, sometimes
+	# putting several portals beside one station. Only the current region's
+	# gate (and the one retained briefly through a transfer) is drawn.
+	pending.root.visible=true
+	neighbors[pending.id]={"root":pending.root,"detail":pending.detail,"age":0.0}
+
+func promote_station_module(visual) -> void:
+	visual.set_full_detail(true)
+	add_station_collision(visual)
+	if int(visual.record.id)>=3300:add_station_lights(visual)
+
+func build_station_module(part: Dictionary, pending: Dictionary) -> void:
+	# Distant stations reuse the compact source mesh with the selected
+	# material pack. Full models, light rigs and triangle colliders are near-only.
+	var visual=model(int(part.model_id),part.frame_ms,pending.root,pending.detail)
+	if visual==null:return
+	var pose=preload("res://native/simulation/ship_transform.gd").new();pose.math.sine_table=world.region.sine;pose.set_euler(0,part.yaw,0);pose.origin=part.origin
+	# Trimmed as rebuild() trims the current station, module for module:
+	# arriving over open water promotes these nodes to the current station.
+	visual.transform=pending.separation.place(visual.source,Model.station_transform(pose.godot_transform()));visual.set_meta("station_shift",pending.separation.shifts[-1])
+	visual.set_stream_visibility(0.0)
+	if pending.detail:
+		add_station_collision(visual)
+		if int(part.model_id)>=3300:add_station_lights(visual)
+	visual.configure_station(part)
+	# Far stations are seen by their windows and lamps (Enhanced).
+	if modern_graphics:StationGlow.attach(visual)
 
 func add_station_lights(visual) -> void:
 	if not modern_graphics or visual.has_meta("station_lights"):return
@@ -1085,7 +1124,7 @@ func aim_point(hook: bool=false):
 		# The harpoon takes aim only at what it can reel in: wildlife,
 		# cargo and wrecks, never a ship still under way across its line.
 		if hook and not (actor.capturable and (actor.is_creature or actor is SpecialActor or actor.state in [3,4])): continue
-		var point: Vector3 = world.render_pose(actor).origin
+		var point: Vector3 = world.render_origin(actor)
 		var radius: float=maxf(.5,float(actor.radius)*.01)
 		var hit_point = AABB(point-Vector3.ONE*radius,Vector3.ONE*radius*2).intersects_ray(origin,direction)
 		if hit_point is Vector3:

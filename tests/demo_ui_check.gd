@@ -107,7 +107,12 @@ func run() -> void:
 	for pressed in [true,false]:
 		var pad:=InputEventJoypadButton.new();pad.button_index=JOY_BUTTON_DPAD_LEFT;pad.pressed=pressed;Input.parse_input_event(pad);await process_frame
 	expect(game.demo_outfit.quick_weapon==1,"The standard controller bank button cycles test weapons")
-	await key(KEY_SPACE);await settle(5)
+	await key(KEY_SPACE)
+	# Unthrottled headless frames can be far shorter than a simulation tick.
+	for i in 2000:
+		if region.loadout.all_weapons()[0].launch_serial>0:break
+		await process_frame
+	await settle(5)
 	expect(region.loadout.all_weapons()[0].launch_serial>0,"Normal fire launches the selected test weapon")
 	await tap_key(KEY_BRACKETRIGHT);await settle(5)
 	expect(region.loadout.all_weapons()[0].launch_serial==0,"Switching with fire held does not launch the new weapon")

@@ -442,13 +442,14 @@ func update_course() -> void:
 func explore() -> void:
 	if region.success!=null or region.failure!=null or tutorial_travel_locked(): return
 	var position := global_position()
-	for station in session.stations:
-		if station.id==session.station_id: continue
-		var difference := Math.subtracted(position,station_origin(station.id))
+	# Every tick, so only the stations the scan found near, not the whole map.
+	scan_stations(position)
+	for id in nearby_station_ids:
+		var difference := Math.subtracted(position,station_origin(id))
 		if Vector3(difference[0],difference[1],difference[2]).length()<REGION_APPROACH_DISTANCE:
 			var current_delta := Math.subtracted(position,station_origin(session.station_id))
 			if Vector3(difference[0],difference[1],difference[2]).length()+15000<Vector3(current_delta[0],current_delta[1],current_delta[2]).length():
-				enter_region(station.id); return
+				enter_region(id); return
 func enter_region(id: int) -> void:
 	berth=null;berth_lead=null
 	if id==resume_destination:resume_destination=-1
@@ -708,6 +709,13 @@ func cooldown_interpolation_weight() -> float:
 	if region==null or session.docked or region.failed or region.pending_mission!=null or region.active_transmission!=null:return 1.0
 	return clampf(accumulator/STEP_MS,0,1)
 
+func render_origin(actor) -> Vector3:
+	"""render_pose(actor).origin, without turning the hull to find it."""
+	var current: Vector3=actor.pose.godot_origin()
+	var previous=previous_render_poses.get(actor.get_instance_id())
+	if previous==null or previous.origin.distance_to(current)>100:return current
+	return previous.origin.lerp(current,clampf(accumulator/STEP_MS,0,1))
+
 func render_pose(actor) -> Transform3D:
 	var current: Transform3D = actor.pose.godot_transform()
 	var previous: Transform3D = previous_render_poses.get(actor.get_instance_id(),current)
@@ -724,7 +732,7 @@ func keep_wildlife_outside_station(previous_positions: Array=[]) -> void:
 	# With solid buildings and occluded weapons, that makes a catch unreachable.
 	for index in region.creatures.size():
 		var actor=region.creatures[index]
-		if not actor.health.enabled or actor.constrained or actor.towing or not region.station.contains(actor.pose.origin): continue
+		if not actor.health.enabled or actor.constrained or actor.towing or not region.station.within_extent(actor.pose.origin) or not region.station.contains(actor.pose.origin): continue
 		if index<previous_positions.size() and not region.station.contains(previous_positions[index]):
 			# A fish that swims into a wall, often while fleeing a shot, turns
 			# away at its last free point instead of snapping across a module.
@@ -745,17 +753,22 @@ func keep_wildlife_outside_station(previous_positions: Array=[]) -> void:
 			if not actor.stationary: actor.pose.face(Math.normalize_vector(Math.subtracted(best,actor.pose.origin)))
 			actor.pose.origin=best;actor.secondary_pose=actor.pose.copy_pose()
 
+func scan_stations(from: Array) -> void:
+	"""Lists the stations within 3 km, in the map's order, again after each
+	50 m: well beyond any distance at which one of them matters."""
+	if not collision_scan_origin.is_empty() and Math.vector(Math.subtracted(from,collision_scan_origin)).length_squared()<=5000.0*5000.0:return
+	collision_scan_origin=from
+	nearby_station_ids=[]
+	for station in session.stations:
+		if station.id==session.station_id:continue
+		if Math.vector(Math.subtracted(station_origin(station.id),from)).length_squared()<300000.0*300000.0:
+			nearby_station_ids.append(station.id)
+
 func update_collision_bodies() -> void:
 	active_collision_bodies=[region.station]
 	var player_global: Array=global_position()
 	var anchor: Array=station_origin(session.station_id)
-	if collision_scan_origin.is_empty() or Math.vector(Math.subtracted(player_global,collision_scan_origin)).length_squared()>5000.0*5000.0:
-		collision_scan_origin=player_global
-		nearby_station_ids=[]
-		for station in session.stations:
-			if station.id==session.station_id:continue
-			if Math.vector(Math.subtracted(station_origin(station.id),player_global)).length_squared()<300000.0*300000.0:
-				nearby_station_ids.append(station.id)
+	scan_stations(player_global)
 	for id in nearby_station_ids:
 		if not physical_neighbors.has(id):
 			var station: Dictionary=session.stations[id]

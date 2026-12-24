@@ -13,6 +13,7 @@ class ViewProbe extends Node3D:
 	var player_model: Node3D
 	var player_occluder: StaticBody3D
 	var player_clip_enabled := false
+	func in_cockpit() -> bool: return false
 var failures := 0
 func expect(ok: bool, why: String) -> void:
 	if not ok:failures+=1;push_error(why)

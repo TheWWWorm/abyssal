@@ -91,7 +91,7 @@ Restart after adding files by hand. A file the game cannot read is logged and th
 
 ### English dialogue
 
-The packaged v1.33.0 desktop, Android and browser builds include synthesized English character dialogue by default. Import a compatible DEEP JAR first. The public source tree contains the generator and instructions, not recordings. Desktop builds can also read a local `voices-en-v2` pack beside the imported content cache or executable. On compatible alternate DEEP editions, the same performances play with the selected JAR's own subtitles. An edition whose cue layout differs stays text-only. Cargo receipts, bounty notices, credits and other interface messages are not read aloud.
+The packaged v1.33.1 desktop, Android and browser builds include synthesized English character dialogue by default. Import a compatible DEEP JAR first. The public source tree contains the generator and instructions, not recordings. Desktop builds can also read a local `voices-en-v2` pack beside the imported content cache or executable. On compatible alternate DEEP editions, the same performances play with the selected JAR's own subtitles. An edition whose cue layout differs stays text-only. Cargo receipts, bounty notices, credits and other interface messages are not read aloud.
 
 M.A.I. has 40 in-flight comments and 106 story, radio and tutorial recordings. A local voice pack takes priority over the bundled voices. Regenerate older packs to hear the updated performances.
 
@@ -99,7 +99,7 @@ To generate your own pack, first import your English JAR. Outside the source tre
 
     python tools/generate_local_voices.py PATH_TO_ENGLISH_CACHE PATH_TO_VOICE_DESIGN PATH_TO_BASE --ffmpeg PATH_TO_FFMPEG
 
-Or download the standalone local voice tools from the 1.33.0 release and run generate_local_voices.py from that directory. Use an FFmpeg build with the rubberband and libvorbis filters, and install SciPy alongside the Qwen dependencies for the M.A.I. effect. The generator renders English speech locally, omits interface notices, renders cries separately from spoken dialogue, applies M.A.I.'s doubled voice and automatically matches the numbered cues to compatible subtitle editions. For local use, copy only the Ogg files listed in `voice_manifest.json` and the manifest; parts, voice references, model weights and production notes are not needed to play. Keep your JAR, converted cache, model weights, and recordings out of source control. The replay button appears on voiced cards and Options > Audio has an independent dialogue-volume setting.
+Or download the standalone local voice tools from the 1.33.1 release and run generate_local_voices.py from that directory. Use an FFmpeg build with the rubberband and libvorbis filters, and install SciPy alongside the Qwen dependencies for the M.A.I. effect. The generator renders English speech locally, omits interface notices, renders cries separately from spoken dialogue, applies M.A.I.'s doubled voice and automatically matches the numbered cues to compatible subtitle editions. For local use, copy only the Ogg files listed in `voice_manifest.json` and the manifest; parts, voice references, model weights and production notes are not needed to play. Keep your JAR, converted cache, model weights, and recordings out of source control. The replay button appears on voiced cards and Options > Audio has an independent dialogue-volume setting.
 
 To bake your local pack into a self-built runtime instead of using a sidecar, pass its directory with `--voice-pack`:
 

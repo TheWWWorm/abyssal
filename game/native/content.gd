@@ -15,7 +15,7 @@ var profile := ""
 const RULE_KEYS := ["constants","tables","campaign","timelines","habitats","station_geometry"]
 ## 1.16.1 to 1.17.0 fingerprinted every key except these. Saves from those
 ## versions carry that value and are still matched against it.
-const LEGACY_TEXT_KEYS := ["jar_sha256","jar_version","language","strings","name_pools","rules_id","legacy_rules_id","previous_rules_id","cache_directory","weapon_geometry"]
+const LEGACY_TEXT_KEYS := ["jar_sha256","jar_version","language","strings","name_pools","rules_id","legacy_rules_id","previous_rules_id","cache_directory","weapon_geometry","voice_original_hashes"]
 static var imported_rules := {}
 
 static func without_station_names(rules: Dictionary) -> Dictionary:

@@ -38,6 +38,10 @@ func contains(point: Array) -> bool:
  for index in shapes.size():
   if shapes[index].contains(point):contact=index;return true
  return false
+## Whether a point is near enough to ask contains() at all. Only for a body at
+## its own origin: a neighbour's shapes are moved, its extent is not.
+func within_extent(point: Array) -> bool:
+ return absi(point[0])<=extent and absi(point[1])<=extent and absi(point[2])<=extent
 func avoidance_normal(point: Array) -> Array:return shapes[contact].avoidance_normal(point)
 func can_dock(point: Array) -> bool:
  return point.all(func(axis):return absi(axis)<DOCK_HALF_EXTENT)

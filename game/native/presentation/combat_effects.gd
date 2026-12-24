@@ -729,7 +729,7 @@ func update_effects(region, milliseconds: int, render_milliseconds: float=-1.0) 
 	part=FrameProfile.begin()
 	for hook in region.fishing:
 		if hook.target!=null:
-			hook_line(hook_muzzle(region,hook.weapon),owner_view.world.render_pose(hook.target).origin,hook.weapon)
+			hook_line(hook_muzzle(region,hook.weapon),owner_view.world.render_origin(hook.target),hook.weapon)
 	for actor in region.enemies+region.friends:
 		if actor.state in [3,4] and not (actor.capturable and actor.health.enabled): continue
 		if owner_view.pack.enabled: continue

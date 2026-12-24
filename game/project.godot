@@ -47,6 +47,10 @@ window/size/window_width_override=1280
 window/size/window_height_override=720
 window/stretch/mode="canvas_items"
 window/handheld/orientation=6
+; Android frame pacing without the automatic frame rate: after a few late
+; frames that locks the game to half the refresh rate, where the slower clocks
+; keep it, on devices that hold 60.
+window/frame_pacing/android/swappy_mode=0
 
 [editor]
 

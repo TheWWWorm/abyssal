@@ -502,7 +502,7 @@ func update_water_particles(seconds: float, anchor: Vector3) -> void:
 		particle_material.set_shader_parameter("lamp_color"+suffix,lamps[i].light_color*headlight_strength)
 	if world!=null and world.region!=null:
 		var region_id: int=world.region.get_instance_id()
-		var absolute: Vector3=world.render_pose(world.region.player).origin+anchor
+		var absolute: Vector3=world.render_origin(world.region.player)+anchor
 		# A gate transfer or a new dive cannot leave a light streak joining two
 		# distant points. A normal region rebase preserves the absolute trail.
 		if trail_region!=region_id and not luminous_trail.is_empty():
@@ -550,7 +550,7 @@ func update_fish(eye: Array, seconds: float) -> void:
 	if fish==null:return
 	fish.visible=small_fish() and world!=null and world.region!=null and world.session!=null and not world.session.docked
 	if not fish.visible:return
-	var hull: Vector3=world.render_pose(world.region.player).origin
+	var hull: Vector3=world.render_origin(world.region.player)
 	if view!=null and is_instance_valid(view.player_model):hull=view.player_model.global_position
 	# Stations to keep clear of, where the view draws any.
 	if view!=null and "station_nodes" in view and "neighbors" in view:

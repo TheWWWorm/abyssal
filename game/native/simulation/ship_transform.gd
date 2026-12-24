@@ -1,6 +1,7 @@
 extends RefCounted
 ## Orthonormal Godot basis with explicit conversion at the fixed-unit boundary.
 const Math=preload("res://native/simulation/fixed_math.gd")
+const Library=preload("res://scripts/model_library.gd")
 var math:=Math.new()
 var right: Array=[4096,0,0]
 var up: Array=[0,4096,0]
@@ -45,4 +46,8 @@ func rotate_local(axis: String,angle: int) -> void:
  var local_axis: Vector3={"pitch":Vector3.RIGHT,"yaw":Vector3.UP,"roll":Vector3.BACK}.get(axis,Vector3.ZERO)
  if local_axis!=Vector3.ZERO:assign(basis()*Basis(local_axis,angle*TAU/4096.0))
 func values() -> Array:return [right[0],up[0],forward[0],origin[0],right[1],up[1],forward[1],origin[1],right[2],up[2],forward[2],origin[2]]
-func godot_transform() -> Transform3D:return preload("res://scripts/model_library.gd").matrix(values(),true)
+## ModelLibrary.matrix(values(),true), written out: the view asks for every
+## actor's pose many times a frame, and the two arrays cost more than the sum.
+func godot_transform() -> Transform3D:
+ return Transform3D(Basis(Vector3(right[0],-right[1],-right[2])/4096.0,Vector3(-up[0],up[1],up[2])/4096.0,Vector3(-forward[0],forward[1],forward[2])/4096.0),godot_origin())
+func godot_origin() -> Vector3:return Vector3(origin[0],-origin[1],-origin[2])*Library.UNIT
